@@ -59,11 +59,13 @@ import com.swiftfile.app.data.GlassIntensity
 import kotlin.math.roundToInt
 
 /**
- * Enhanced Apple Liquid Glass surface (iOS 26 style):
- * - Multi-stop translucent luminosity fill
- * - Crisp top-edge specular rim refraction highlight
- * - Optional vibrant inner sheen when elevated
- * - Automatically switches to crisp monochrome border on E-Ink theme
+ * Apple Liquid Glass (iOS 26 / macOS 26 HIG) functional-layer surface.
+ *
+ * Strictly for floating chrome: tab dock, action pills, mini player, search bar, transfer banner.
+ * Content cards/rows use opaque [ContentCardSurface] so hierarchy stays crisp and readable.
+ *
+ * Features the uneven 1dp diagonal refraction rim (brightest upper-left, fainter sides,
+ * brighter lower-right) + heavier readable 2026 tint + E-Ink monochrome fallback.
  */
 @Composable
 fun LiquidGlassSurface(
@@ -87,38 +89,41 @@ fun LiquidGlassSurface(
         return
     }
 
-    val baseAlpha = if (palette.isDark) intensity.darkAlpha else intensity.lightAlpha
+    // Heavier, more legible tint matching Apple's 2026 Liquid Glass refinement
+    val baseAlpha = if (palette.isDark) {
+        (intensity.darkAlpha + 0.08f).coerceIn(0.56f, 0.96f)
+    } else {
+        (intensity.lightAlpha + 0.08f).coerceIn(0.64f, 0.98f)
+    }
 
     val topColor = when {
-        accentTint != null -> accentTint.copy(alpha = if (palette.isDark) 0.32f else 0.22f)
-        palette.isDark -> Color(0xFF34353E).copy(alpha = (baseAlpha + 0.12f).coerceAtMost(0.98f))
-        else -> Color(0xFFFFFFFF).copy(alpha = (baseAlpha + 0.18f).coerceAtMost(0.99f))
-    }
-    val midColor = when {
-        accentTint != null -> accentTint.copy(alpha = if (palette.isDark) 0.20f else 0.14f)
-        palette.isDark -> Color(0xFF1D1E25).copy(alpha = baseAlpha)
-        else -> Color(0xFFF9FAFE).copy(alpha = (baseAlpha * 0.96f).coerceAtLeast(0.42f))
+        accentTint != null -> accentTint.copy(alpha = if (palette.isDark) 0.30f else 0.20f)
+        palette.isDark -> Color(0xFF2E3038).copy(alpha = (baseAlpha + 0.06f).coerceAtMost(0.98f))
+        else -> Color(0xFFFFFFFF).copy(alpha = (baseAlpha + 0.10f).coerceAtMost(0.99f))
     }
     val bottomColor = when {
-        accentTint != null -> accentTint.copy(alpha = if (palette.isDark) 0.14f else 0.09f)
-        palette.isDark -> Color(0xFF14151B).copy(alpha = (baseAlpha - 0.04f).coerceAtLeast(0.36f))
-        else -> Color(0xFFEDF0F8).copy(alpha = (baseAlpha * 0.90f).coerceAtLeast(0.38f))
+        accentTint != null -> accentTint.copy(alpha = if (palette.isDark) 0.18f else 0.12f)
+        palette.isDark -> Color(0xFF1A1B21).copy(alpha = baseAlpha)
+        else -> Color(0xFFF3F5FA).copy(alpha = (baseAlpha * 0.95f).coerceAtLeast(0.58f))
     }
 
-    val borderBrush = if (palette.isDark) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.34f),
-                Color.White.copy(alpha = 0.08f),
-                Color.White.copy(alpha = 0.14f)
+    // Uneven diagonal refraction rim: brightest upper-left, fainter sides, brighter lower-right
+    val rimBrush = if (palette.isDark) {
+        Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = 0.42f),
+                0.35f to Color.White.copy(alpha = 0.09f),
+                0.68f to Color.White.copy(alpha = 0.06f),
+                1.0f to Color.White.copy(alpha = 0.24f)
             )
         )
     } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.98f),
-                Color(0xFF1C1C1E).copy(alpha = 0.06f),
-                Color(0xFF1C1C1E).copy(alpha = 0.11f)
+        Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = 0.98f),
+                0.38f to Color(0xFF1C1C1E).copy(alpha = 0.06f),
+                0.70f to Color(0xFF1C1C1E).copy(alpha = 0.05f),
+                1.0f to Color.White.copy(alpha = 0.72f)
             )
         )
     }
@@ -130,20 +135,53 @@ fun LiquidGlassSurface(
                     Modifier.shadow(
                         elevation = elevation,
                         shape = shape,
-                        ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.12f),
-                        spotColor = (accentTint ?: Color.Black).copy(alpha = if (palette.isDark) 0.55f else 0.16f)
+                        ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.50f else 0.10f),
+                        spotColor = (accentTint ?: Color.Black).copy(alpha = if (palette.isDark) 0.52f else 0.14f)
                     )
                 } else Modifier
             )
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(topColor, midColor, bottomColor)))
-            .border(width = 0.9.dp, brush = borderBrush, shape = shape),
+            .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
+            .border(width = 1.dp, brush = rimBrush, shape = shape),
         content = content
     )
 }
 
 /**
- * Rich ambient backdrop so Liquid Glass refraction reads with real depth.
+ * Opaque content-layer card surface (Apple two-layer model: glass on chrome, never on cards).
+ */
+@Composable
+fun ContentCardSurface(
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    elevation: Dp = 0.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val palette = LocalSwiftPalette.current
+    Box(
+        modifier = modifier
+            .then(
+                if (elevation > 0.dp && !palette.isEink) {
+                    Modifier.shadow(
+                        elevation = elevation,
+                        shape = shape,
+                        ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.35f else 0.06f),
+                        spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.40f else 0.08f)
+                    )
+                } else Modifier
+            )
+            .clip(shape)
+            .background(palette.bgCard)
+            .then(
+                if (palette.isEink) Modifier.border(1.dp, Color.Black, shape)
+                else Modifier
+            ),
+        content = content
+    )
+}
+
+/**
+ * Subtle ambient ground behind chrome so Liquid Glass surfaces read with depth.
  */
 @Composable
 fun LiquidGlassBackdrop(
@@ -154,15 +192,14 @@ fun LiquidGlassBackdrop(
         Box(modifier = Modifier.background(Color.White), content = content)
         return
     }
-    val orbA = palette.accent.copy(alpha = if (palette.isAmoled) 0.09f else if (palette.isDark) 0.16f else 0.11f)
-    val orbB = palette.purple.copy(alpha = if (palette.isAmoled) 0.06f else if (palette.isDark) 0.11f else 0.08f)
-    val orbC = palette.teal.copy(alpha = if (palette.isAmoled) 0.05f else if (palette.isDark) 0.09f else 0.07f)
+    val orbA = palette.accent.copy(alpha = if (palette.isAmoled) 0.06f else if (palette.isDark) 0.12f else 0.07f)
+    val orbB = palette.purple.copy(alpha = if (palette.isAmoled) 0.04f else if (palette.isDark) 0.08f else 0.05f)
 
     Box(
         modifier = Modifier
             .background(palette.bgGrouped)
-            .background(Brush.radialGradient(listOf(orbA, Color.Transparent), radius = 1050f))
-            .background(Brush.verticalGradient(listOf(Color.Transparent, orbB, orbC))),
+            .background(Brush.radialGradient(listOf(orbA, Color.Transparent), radius = 1000f))
+            .background(Brush.verticalGradient(listOf(Color.Transparent, orbB))),
         content = content
     )
 }
@@ -178,9 +215,9 @@ data class DockItem<T>(
 )
 
 /**
- * Apple iOS 26-inspired sliding Liquid Glass bottom dock.
- * Users can tap OR smoothly slide/drag their finger horizontally across the dock
- * while a luminous Liquid Glass lens capsule tracks their finger with spring physics.
+ * Apple iOS 26 sliding Liquid Glass bottom dock.
+ * Tap or drag/slide horizontally across the dock while the luminous lens capsule tracks
+ * your finger with spring physics and haptic ticks.
  */
 @Composable
 fun <T> LiquidGlassSlidingDock(
@@ -204,10 +241,10 @@ fun <T> LiquidGlassSlidingDock(
     LiquidGlassSurface(
         shape = pillShape,
         intensity = intensity,
-        elevation = 18.dp,
+        elevation = 16.dp,
         modifier = modifier
             .fillMaxWidth()
-            .height(66.dp)
+            .height(64.dp)
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -234,16 +271,15 @@ fun <T> LiquidGlassSlidingDock(
             )
             val capsuleScale by animateFloatAsState(
                 targetValue = if (isDragging) 1.07f else 1.0f,
-                animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
                 label = "dockCapsuleScale"
             )
             val capsuleGlowAlpha by animateFloatAsState(
-                targetValue = if (isDragging) 0.30f else 0.16f,
+                targetValue = if (isDragging) 0.26f else 0.14f,
                 animationSpec = tween(160),
                 label = "dockCapsuleGlow"
             )
 
-            // Sliding Liquid Glass lens capsule behind active tab
             Box(
                 modifier = Modifier
                     .offset { IntOffset(animatedX.roundToInt(), 0) }
@@ -260,7 +296,7 @@ fun <T> LiquidGlassSlidingDock(
                                 listOf(Color(0xFFE0E0E0), Color(0xFFD0D0D0))
                             } else {
                                 listOf(
-                                    Color.White.copy(alpha = if (palette.isDark) 0.20f else 0.85f),
+                                    Color.White.copy(alpha = if (palette.isDark) 0.20f else 0.90f),
                                     palette.accent.copy(alpha = capsuleGlowAlpha)
                                 )
                             }
@@ -268,12 +304,11 @@ fun <T> LiquidGlassSlidingDock(
                     )
                     .border(
                         width = if (palette.isEink) 1.dp else 0.8.dp,
-                        color = if (palette.isEink) Color.Black else Color.White.copy(alpha = if (palette.isDark) 0.35f else 0.9f),
+                        color = if (palette.isEink) Color.Black else Color.White.copy(alpha = if (palette.isDark) 0.34f else 0.92f),
                         shape = pillShape
                     )
             )
 
-            // Interactive row supporting both tap & smooth horizontal slide/scrub
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -289,9 +324,7 @@ fun <T> LiquidGlassSlidingDock(
                                 isDragging = false
                                 onSelect(items[idx].value)
                             },
-                            onDragCancel = {
-                                isDragging = false
-                            },
+                            onDragCancel = { isDragging = false },
                             onHorizontalDrag = { change, _ ->
                                 change.consume()
                                 dragX = change.position.x.coerceIn(0f, totalWidthPx)
@@ -315,7 +348,7 @@ fun <T> LiquidGlassSlidingDock(
                         label = "dockFg"
                     )
                     val iconSize by animateDpAsState(
-                        targetValue = if (isSelected && isDragging) 23.dp else if (isSelected) 21.dp else 19.dp,
+                        targetValue = if (isSelected && isDragging) 22.dp else if (isSelected) 20.dp else 19.dp,
                         animationSpec = spring(stiffness = Spring.StiffnessMedium),
                         label = "dockIconSize"
                     )

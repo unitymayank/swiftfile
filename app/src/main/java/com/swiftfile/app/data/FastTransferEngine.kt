@@ -6,8 +6,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -353,89 +355,129 @@ object FastTransferEngine {
         rootPath: String,
         query: String,
         showHidden: Boolean = false
-    ): Flow<List<FileEntry>> = flow {
+    ): Flow<List<FileEntry>> = channelFlow {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
-            emit(emptyList())
-            return@flow
+            send(emptyList())
+            return@channelFlow
         }
 
         val root = try {
             Paths.get(rootPath)
         } catch (_: InvalidPathException) {
-            emit(emptyList())
-            return@flow
+            send(emptyList())
+            return@channelFlow
         }
 
-        val queue = ArrayDeque<Pair<Path, Int>>(64)
-        val results = ArrayList<FileEntry>(minOf(64, MAX_SEARCH_RESULTS))
-        var emittedCount = 0
-        var dirsVisited = 0
+        // Fast-path: run up to 4 parallel workers on multicore devices using a lock-free queue
+        val queue = java.util.concurrent.ConcurrentLinkedQueue<Pair<Path, Int>>()
+        val results = java.util.Collections.synchronizedList(ArrayList<FileEntry>(minOf(64, MAX_SEARCH_RESULTS)))
+        val dirsVisited = java.util.concurrent.atomic.AtomicInteger(0)
+        val resultCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val activeWorkers = java.util.concurrent.atomic.AtomicInteger(0)
+        val lastEmitMs = java.util.concurrent.atomic.AtomicLong(0L)
+        val skipNames = setOf(".thumbnails", ".cache", "node_modules")
 
         queue.add(root to 0)
 
-        while (queue.isNotEmpty() && results.size < MAX_SEARCH_RESULTS && dirsVisited < MAX_DIRS_VISITED) {
-            currentCoroutineContext().ensureActive()
-            val (dir, depth) = queue.removeFirst()
-            dirsVisited++
+        val workerCount = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
+        val emitMutex = kotlinx.coroutines.sync.Mutex()
+        var firstBatchEmitted = false
 
-            val stream = try {
-                Files.newDirectoryStream(dir)
-            } catch (_: Exception) {
-                continue
-            }
-
-            try {
-                stream.use { ds ->
-                    for (path in ds) {
+        kotlinx.coroutines.coroutineScope {
+            val jobs = List(workerCount) {
+                launch(Dispatchers.IO) {
+                    while (resultCount.get() < MAX_SEARCH_RESULTS && dirsVisited.get() < MAX_DIRS_VISITED) {
                         currentCoroutineContext().ensureActive()
-                        val fileName = path.fileName?.toString() ?: continue
-                        if (!showHidden && fileName.startsWith('.')) continue
-
-                        val isSymlink = Files.isSymbolicLink(path)
-                        val isDir = !isSymlink && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
-                        if (isDir && depth < MAX_SEARCH_DEPTH && dirsVisited + queue.size < MAX_DIRS_VISITED) {
-                            queue.add(path to (depth + 1))
+                        val item = queue.poll()
+                        if (item == null) {
+                            if (activeWorkers.get() == 0) break
+                            kotlinx.coroutines.yield()
+                            continue
                         }
+                        activeWorkers.incrementAndGet()
+                        try {
+                            val (dir, depth) = item
+                            if (dirsVisited.incrementAndGet() > MAX_DIRS_VISITED) continue
 
-                        if (fileName.contains(trimmed, ignoreCase = true)) {
-                            val attrs = try {
-                                Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                            val stream = try {
+                                Files.newDirectoryStream(dir)
                             } catch (_: Exception) {
-                                null
+                                continue
                             }
-                            val entryIsDir = attrs?.isDirectory ?: isDir
-                            val size = if (entryIsDir) -1L else attrs?.size() ?: 0L
-                            val modMs = attrs?.lastModifiedTime()?.toMillis() ?: 0L
-                            results.add(
-                                FileEntry(
-                                    path = path.toString(),
-                                    name = fileName,
-                                    isDirectory = entryIsDir,
-                                    sizeBytes = size,
-                                    lastModifiedMs = modMs,
-                                    extension = extractExtension(fileName, entryIsDir)
-                                )
-                            )
-                            if (results.size - emittedCount >= SEARCH_BATCH_SIZE) {
-                                emit(results.toList())
-                                emittedCount = results.size
+
+                            try {
+                                stream.use { ds ->
+                                    for (path in ds) {
+                                        currentCoroutineContext().ensureActive()
+                                        if (resultCount.get() >= MAX_SEARCH_RESULTS) break
+                                        val fileName = path.fileName?.toString() ?: continue
+                                        if (!showHidden && fileName.startsWith('.')) continue
+                                        if (!showHidden && fileName in skipNames) continue
+                                        if (depth == 1 && fileName == "data" && dir.fileName?.toString() == "Android") continue
+                                        if (depth == 1 && fileName == "obb" && dir.fileName?.toString() == "Android") continue
+
+                                        val attrs = try {
+                                            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                                        } catch (_: Exception) {
+                                            null
+                                        } ?: continue
+
+                                        if (attrs.isSymbolicLink) continue
+                                        val isDir = attrs.isDirectory
+                                        if (isDir && depth < MAX_SEARCH_DEPTH && dirsVisited.get() + queue.size < MAX_DIRS_VISITED) {
+                                            queue.add(path to (depth + 1))
+                                        }
+
+                                        if (fileName.contains(trimmed, ignoreCase = true)) {
+                                            val newCount = resultCount.incrementAndGet()
+                                            if (newCount <= MAX_SEARCH_RESULTS) {
+                                                results.add(
+                                                    FileEntry(
+                                                        path = path.toString(),
+                                                        name = fileName,
+                                                        isDirectory = isDir,
+                                                        sizeBytes = if (isDir) -1L else attrs.size(),
+                                                        lastModifiedMs = attrs.lastModifiedTime().toMillis(),
+                                                        extension = extractExtension(fileName, isDir)
+                                                    )
+                                                )
+                                                val now = System.currentTimeMillis()
+                                                val shouldEmit = (!firstBatchEmitted && newCount >= 8) ||
+                                                    (now - lastEmitMs.get() >= 90L && newCount % SEARCH_BATCH_SIZE == 0)
+                                                if (shouldEmit && emitMutex.tryLock()) {
+                                                    try {
+                                                        firstBatchEmitted = true
+                                                        lastEmitMs.set(now)
+                                                        val snapshot = synchronized(results) { results.toList() }
+                                                        trySend(snapshot)
+                                                    } finally {
+                                                        emitMutex.unlock()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (_: DirectoryIteratorException) {
+                                continue
+                            } catch (_: SecurityException) {
+                                continue
+                            } catch (_: IOException) {
+                                continue
                             }
-                            if (results.size >= MAX_SEARCH_RESULTS) break
+                        } finally {
+                            activeWorkers.decrementAndGet()
                         }
                     }
                 }
-            } catch (_: DirectoryIteratorException) {
-                continue
-            } catch (_: SecurityException) {
-                continue
-            } catch (_: IOException) {
-                continue
             }
+            jobs.forEach { it.join() }
         }
 
-        if (results.size > 1) {
-            results.sortWith { a, b ->
+        val finalList = synchronized(results) { results.toMutableList() }
+        if (finalList.size > 1) {
+            finalList.sortWith { a, b ->
                 val rankA = searchRank(a.name, trimmed)
                 val rankB = searchRank(b.name, trimmed)
                 if (rankA != rankB) return@sortWith rankA.compareTo(rankB)
@@ -444,7 +486,7 @@ object FastTransferEngine {
             }
         }
 
-        emit(results.toList())
+        send(finalList)
     }.flowOn(Dispatchers.IO)
 
     private fun searchRank(name: String, query: String): Int = when {
@@ -538,6 +580,33 @@ object FastTransferEngine {
         val dir = File(parentPath, clean)
         if (Files.exists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return@withContext false
         dir.mkdir()
+    }
+
+    /**
+     * Creates an empty file with any name and extension (e.g. `notes.md`, `app.py`, `data.custom`, `.env`).
+     * Returns the created [FileEntry] on success, or `null` if invalid or already exists.
+     */
+    suspend fun createFile(parentPath: String, name: String): FileEntry? = withContext(Dispatchers.IO) {
+        val clean = name.trim()
+        if (!isValidEntryName(clean)) return@withContext null
+        val file = File(parentPath, clean)
+        if (Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return@withContext null
+        try {
+            if (file.createNewFile()) {
+                FileEntry(
+                    path = file.absolutePath,
+                    name = file.name,
+                    isDirectory = false,
+                    sizeBytes = 0L,
+                    lastModifiedMs = file.lastModified(),
+                    extension = extractExtension(file.name, false)
+                )
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     suspend fun renameEntry(sourcePath: String, newName: String): Boolean = withContext(Dispatchers.IO) {

@@ -173,6 +173,7 @@ import com.swiftfile.app.ui.icons.SwiftIcons
 import com.swiftfile.app.ui.screens.SettingsScreen
 import com.swiftfile.app.ui.screens.StorageScreenV3
 import com.swiftfile.app.ui.screens.TrashScreen
+import com.swiftfile.app.ui.theme.ContentCardSurface
 import com.swiftfile.app.ui.theme.DockItem
 import com.swiftfile.app.ui.theme.LiquidGlassBackdrop
 import com.swiftfile.app.ui.theme.LiquidGlassSlidingDock
@@ -492,6 +493,7 @@ fun SwiftFileApp(
     // Other Sheets & Dialogs
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
+    var showNewFileDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showBatchRenameSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -809,6 +811,7 @@ fun SwiftFileApp(
                                 viewMode = ViewMode.entries[(viewMode.ordinal + 1) % ViewMode.entries.size]
                             },
                             onNewFolder = { showNewFolderDialog = true },
+                            onNewFile = { showNewFileDialog = true },
                             onOpenOptions = { showOptionsSheet = true },
                             onCancelSelection = { selectedPaths = ArrayList() },
                             onInvertSelection = {
@@ -1257,6 +1260,22 @@ fun SwiftFileApp(
         }
     }
 
+    if (showNewFileDialog) {
+        TextInputDialog("New file", "", false, "Create", "e.g. notes.md, script.py, data.custom", { showNewFileDialog = false }) { name ->
+            showNewFileDialog = false
+            scope.launch {
+                val created = FastTransferEngine.createFile(currentPath, name)
+                if (created == null) {
+                    Toast.makeText(context, "Could not create file (invalid name or exists)", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Created ${created.name}", Toast.LENGTH_SHORT).show()
+                    refreshTick++
+                    textEditorEntry = created
+                }
+            }
+        }
+    }
+
     if (showRenameDialog && selectedPaths.size == 1) {
         val targetPath = selectedPaths.first()
         val currentName = remember(targetPath) { File(targetPath).name }
@@ -1311,6 +1330,7 @@ private fun BrowseScreenV4(
     onNavigateTo: (String) -> Unit,
     onCycleView: () -> Unit,
     onNewFolder: () -> Unit,
+    onNewFile: () -> Unit,
     onOpenOptions: () -> Unit,
     onCancelSelection: () -> Unit,
     onInvertSelection: () -> Unit,
@@ -1349,6 +1369,7 @@ private fun BrowseScreenV4(
                 TextButton(onClick = onSelectAll) { Text(if (selectedSet.size == entries.size && entries.isNotEmpty()) "None" else "All", color = palette.accentText) }
                 TextButton(onClick = onCancelSelection) { Text("Done", color = palette.accentText, fontWeight = FontWeight.SemiBold) }
             } else {
+                IconButton(onClick = onNewFile) { Icon(SwiftIcons.PlusFile, "New file", tint = palette.accent, modifier = Modifier.size(21.dp)) }
                 IconButton(onClick = onNewFolder) { Icon(SwiftIcons.PlusFolder, "New folder", tint = palette.accent, modifier = Modifier.size(22.dp)) }
                 IconButton(onClick = onCycleView) { Icon(if (viewMode == ViewMode.GRID || viewMode == ViewMode.GALLERY) SwiftIcons.ListView else SwiftIcons.GridView, "View", tint = palette.accent, modifier = Modifier.size(21.dp)) }
                 IconButton(onClick = onOpenOptions) { Icon(SwiftIcons.MoreHoriz, "Options", tint = palette.accent, modifier = Modifier.size(23.dp)) }
@@ -1429,7 +1450,7 @@ private fun BrowseScreenV4(
                         item(key = "ql_l", contentType = 99) {
                             QuickLocationsGridV4(quickLocations, settings.glassIntensity, onNavigateTo)
                             Spacer(Modifier.height(14.dp))
-                            Text("ALL FILES", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+                            Text("All files", style = MaterialTheme.typography.titleMedium, color = palette.label, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
                         }
                     }
                     itemsIndexed(entries, key = { _, it -> it.path }, contentType = { _, it -> if (it.isDirectory) 0 else 1 }) { idx, entry ->
@@ -1543,7 +1564,7 @@ private fun FileListRowV4(
     val rowBg = when {
         selected -> palette.accent.copy(alpha = 0.14f)
         settings.cardStyle == CardStyle.MINIMAL -> Color.Transparent
-        else -> palette.bgCard.copy(alpha = if (palette.isEink) 1f else if (palette.isDark) settings.glassIntensity.darkAlpha else settings.glassIntensity.lightAlpha)
+        else -> palette.bgCard
     }
     val vPad = if (compact) 6.dp else palette.rowVerticalPadDp.dp
     val iconSz = if (compact) 32.dp else palette.rowIconSizeDp.dp

@@ -581,4 +581,48 @@ object SwiftIcons {
             }
         }
     }
+
+    val PlusFile: ImageVector by lazy {
+        stroked("PlusFile") {
+            strokePath {
+                moveTo(6f, 3.5f); horizontalLineTo(14f); lineTo(18.5f, 8f); verticalLineTo(20.5f); horizontalLineTo(6f); close()
+                moveTo(13.5f, 3.5f); verticalLineTo(8.5f); horizontalLineTo(18.5f)
+                moveTo(12f, 11.2f); verticalLineTo(16.8f)
+                moveTo(9.2f, 14f); horizontalLineTo(14.8f)
+            }
+        }
+    }
+
+    val ChevronDown: ImageVector by lazy {
+        stroked("ChevronDown") {
+            strokePath(2.2f) {
+                moveTo(6f, 9f)
+                lineTo(12f, 15f)
+                lineTo(18f, 9f)
+            }
+        }
+    }
+
+    val Shuffle: ImageVector by lazy {
+        stroked("Shuffle") {
+            strokePath {
+                moveTo(3.5f, 7f); horizontalLineTo(7.5f); lineTo(16.5f, 17f); horizontalLineTo(20.5f)
+                moveTo(18f, 14.5f); lineTo(20.5f, 17f); lineTo(18f, 19.5f)
+                moveTo(3.5f, 17f); horizontalLineTo(7.5f); lineTo(10.2f, 14f)
+                moveTo(13.8f, 10f); lineTo(16.5f, 7f); horizontalLineTo(20.5f)
+                moveTo(18f, 4.5f); lineTo(20.5f, 7f); lineTo(18f, 9.5f)
+            }
+        }
+    }
+
+    val Repeat: ImageVector by lazy {
+        stroked("Repeat") {
+            strokePath {
+                moveTo(17f, 4f); lineTo(20f, 7f); lineTo(17f, 10f)
+                moveTo(4f, 12f); verticalLineTo(9f); curveTo(4f, 7.9f, 4.9f, 7f, 6f, 7f); horizontalLineTo(20f)
+                moveTo(7f, 20f); lineTo(4f, 17f); lineTo(7f, 14f)
+                moveTo(20f, 12f); verticalLineTo(15f); curveTo(20f, 16.1f, 19.1f, 17f, 18f, 17f); horizontalLineTo(4f)
+            }
+        }
+    }
 }
