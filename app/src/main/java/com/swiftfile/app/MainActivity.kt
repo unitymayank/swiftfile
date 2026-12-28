@@ -177,6 +177,8 @@ import com.swiftfile.app.ui.components.GlassToastHost
 import com.swiftfile.app.ui.components.HexViewerSheet
 import com.swiftfile.app.ui.components.ImageViewerDialog
 import com.swiftfile.app.ui.components.MiniMusicPlayerBar
+import com.swiftfile.app.ui.components.SeekSearchBar
+import com.swiftfile.app.ui.components.SlideConfirmDeleteDialog
 import com.swiftfile.app.ui.components.TextEditorSheet
 import com.swiftfile.app.ui.icons.SwiftIcons
 import com.swiftfile.app.ui.screens.SettingsScreen
@@ -957,6 +959,16 @@ fun SwiftFileApp(
                     queue = audioQueue,
                     currentIndex = audioIndex,
                     intensity = settings.glassIntensity,
+                    favoritePaths = settings.favoriteAudioPaths,
+                    onToggleFavorite = { path ->
+                        val nextFavs = if (path in settings.favoriteAudioPaths) {
+                            settings.favoriteAudioPaths - path
+                        } else {
+                            settings.favoriteAudioPaths + path
+                        }
+                        val updated = settings.copy(favoriteAudioPaths = nextFavs)
+                        onUpdateSettings(updated)
+                    },
                     onSelectIndex = { audioIndex = it },
                     onClose = { audioIndex = -1; audioQueue = emptyList() },
                     modifier = Modifier.widthIn(max = 520.dp)
@@ -1331,18 +1343,48 @@ fun SwiftFileApp(
     }
 
     if (showDeleteConfirm && selectedPaths.isNotEmpty()) {
-        val label = if (settings.useTrash) "Move to Trash" else "Delete"
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            containerColor = palette.bgElevated,
-            title = { Text("$label (${selectedPaths.size})?", color = palette.label) },
-            text = { Text(if (settings.useTrash) "Items can be restored from Trash for ${settings.trashRetention.days} days." else "This cannot be undone.", color = palette.labelSecondary) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val toDelete = selectedPaths.toList(); showDeleteConfirm = false; selectedPaths = ArrayList(); performDelete(toDelete, false)
-                }) { Text(label, color = palette.red, fontWeight = FontWeight.SemiBold) }
+        SlideConfirmDeleteDialog(
+            targets = selectedPaths.toList(),
+            useTrash = settings.useTrash,
+            trashRetentionDays = settings.trashRetention.days,
+            intensity = settings.glassIntensity,
+            onExecuteDelete = { targets ->
+                var failed = 0
+                val trashed = mutableListOf<TrashItem>()
+                for (p in targets) {
+                    if (settings.useTrash) {
+                        val item = TrashManager.moveToTrash(initialPath, p)
+                        if (item != null) trashed.add(item) else failed++
+                    } else {
+                        if (!FastTransferEngine.deleteEntry(File(p))) failed++
+                    }
+                }
+                if (failed > 0) {
+                    "$failed of ${targets.size} item(s) could not be deleted. Check permissions and retry."
+                } else {
+                    activeToast = if (trashed.isNotEmpty()) {
+                        GlassToastData(
+                            message = "Moved ${trashed.size} item(s) to Trash",
+                            actionLabel = "Undo",
+                            onAction = {
+                                scope.launch {
+                                    trashed.forEach { TrashManager.restore(initialPath, it) }
+                                    refreshTick++
+                                }
+                            }
+                        )
+                    } else {
+                        GlassToastData("Deleted ${targets.size} item(s)")
+                    }
+                    null
+                }
             },
-            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel", color = palette.accentText) } }
+            onCompleted = {
+                showDeleteConfirm = false
+                selectedPaths = ArrayList()
+                refreshTick++
+            },
+            onDismiss = { showDeleteConfirm = false }
         )
     }
 }
@@ -1440,11 +1482,12 @@ private fun BrowseScreenV4(
             }
         }
 
-        AppleSearchBarV4(
+        SeekSearchBar(
             query = searchQuery,
             onQueryChange = onSearchChange,
             placeholder = if (settings.globalSearch) "Search all (* wildcard supported)" else "Search $folderTitle (*.pdf, *)",
             intensity = settings.glassIntensity,
+            isSearching = isLoading,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
         )
 

@@ -122,7 +122,9 @@ data class AppSettings(
     val sizeFormat: SizeFormatOption = SizeFormatOption.BINARY,
     val transferBuffer: TransferBufferPreset = TransferBufferPreset.TURBO,
     // Pinned favorite folder paths
-    val pinnedFolders: Set<String> = emptySet()
+    val pinnedFolders: Set<String> = emptySet(),
+    // Favorited audio track paths (persisted for Sound mini player)
+    val favoriteAudioPaths: Set<String> = emptySet()
 )
 
 object AppPreferences {
@@ -163,7 +165,8 @@ object AppPreferences {
             dateFormat = readEnum(p.getString("dateFormat", null), DateFormatOption.SHORT),
             sizeFormat = readEnum(p.getString("sizeFormat", null), SizeFormatOption.BINARY),
             transferBuffer = readEnum(p.getString("transferBuffer", null), TransferBufferPreset.TURBO),
-            pinnedFolders = p.getStringSet("pinnedFolders", emptySet())?.toSet() ?: emptySet()
+            pinnedFolders = p.getStringSet("pinnedFolders", emptySet())?.toSet() ?: emptySet(),
+            favoriteAudioPaths = p.getStringSet("favoriteAudioPaths", emptySet())?.toSet() ?: emptySet()
         )
     }
 
@@ -196,6 +199,7 @@ object AppPreferences {
             .putString("sizeFormat", s.sizeFormat.name)
             .putString("transferBuffer", s.transferBuffer.name)
             .putStringSet("pinnedFolders", s.pinnedFolders)
+            .putStringSet("favoriteAudioPaths", s.favoriteAudioPaths)
             .apply()
     }
 
@@ -230,6 +234,9 @@ object AppPreferences {
         val pins = JSONArray()
         s.pinnedFolders.forEach { pins.put(it) }
         obj.put("pinnedFolders", pins)
+        val favs = JSONArray()
+        s.favoriteAudioPaths.forEach { favs.put(it) }
+        obj.put("favoriteAudioPaths", favs)
         return obj.toString(2)
     }
 
@@ -239,6 +246,10 @@ object AppPreferences {
             val pins = mutableSetOf<String>()
             obj.optJSONArray("pinnedFolders")?.let { arr ->
                 for (i in 0 until arr.length()) arr.optString(i)?.takeIf { it.isNotBlank() }?.let { pins.add(it) }
+            }
+            val favs = mutableSetOf<String>()
+            obj.optJSONArray("favoriteAudioPaths")?.let { arr ->
+                for (i in 0 until arr.length()) arr.optString(i)?.takeIf { it.isNotBlank() }?.let { favs.add(it) }
             }
             fallback.copy(
                 themeMode = readEnum(obj.optString("themeMode", fallback.themeMode.name), fallback.themeMode),
@@ -267,7 +278,8 @@ object AppPreferences {
                 dateFormat = readEnum(obj.optString("dateFormat", fallback.dateFormat.name), fallback.dateFormat),
                 sizeFormat = readEnum(obj.optString("sizeFormat", fallback.sizeFormat.name), fallback.sizeFormat),
                 transferBuffer = readEnum(obj.optString("transferBuffer", fallback.transferBuffer.name), fallback.transferBuffer),
-                pinnedFolders = if (pins.isEmpty()) fallback.pinnedFolders else pins
+                pinnedFolders = if (pins.isEmpty()) fallback.pinnedFolders else pins,
+                favoriteAudioPaths = if (favs.isEmpty()) fallback.favoriteAudioPaths else favs
             )
         } catch (_: Exception) {
             null

@@ -37,6 +37,7 @@ import com.swiftfile.app.data.FileCategory
 import com.swiftfile.app.data.StorageBreakdown
 import com.swiftfile.app.ui.components.GlassButtonGroup
 import com.swiftfile.app.ui.components.GlassButtonGroupItem
+import com.swiftfile.app.ui.components.StorageBudgetDonutCard
 import com.swiftfile.app.ui.icons.SwiftIcons
 import com.swiftfile.app.ui.theme.ContentCardSurface
 import com.swiftfile.app.ui.theme.LocalSwiftPalette
@@ -91,68 +92,13 @@ fun StorageScreenV3(
             }
         }
 
-        // Opaque Content-Layer Storage Overview Card
+        // Interactive Liquid Glass BudgetDonut Storage Preview
         item(key = "overview") {
-            ContentCardSurface(
-                shape = cardShape,
-                elevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Column {
-                            Text("On My Device", style = MaterialTheme.typography.titleMedium, color = palette.label)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "${FastTransferEngine.formatBytes(used)} of ${FastTransferEngine.formatBytes(total)} used",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.labelSecondary
-                            )
-                        }
-                        Text(
-                            text = "${FastTransferEngine.formatBytes(free)} free",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.accentText
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(18.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(palette.bgPill),
-                        horizontalArrangement = Arrangement.spacedBy(1.5.dp)
-                    ) {
-                        rows.forEach { (_, bytes, color) ->
-                            val frac = (bytes.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
-                            if (frac > 0.008f) {
-                                Box(Modifier.weight(frac).fillMaxHeight().background(color))
-                            }
-                        }
-                        val otherFrac = (breakdown.otherBytes.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
-                        if (otherFrac > 0.008f) {
-                            Box(Modifier.weight(otherFrac).fillMaxHeight().background(palette.gray))
-                        }
-                        val freeFrac = (free.toDouble() / total.toDouble()).toFloat().coerceIn(0.01f, 1f)
-                        Spacer(modifier = Modifier.weight(freeFrac))
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = if (breakdown.scanning) "Scanning files… (${breakdown.fileCount} indexed)"
-                        else "${breakdown.fileCount} files scanned in shared storage",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.labelSecondary
-                    )
-                }
-            }
+            StorageBudgetDonutCard(
+                breakdown = breakdown,
+                intensity = settings.glassIntensity,
+                onOpenCategory = onOpenCategory
+            )
         }
 
         // Smart Tools

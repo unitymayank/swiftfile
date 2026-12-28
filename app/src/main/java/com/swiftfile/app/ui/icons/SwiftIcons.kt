@@ -625,4 +625,46 @@ object SwiftIcons {
             }
         }
     }
+
+    val Heart: ImageVector by lazy {
+        stroked("Heart") {
+            strokePath(1.9f) {
+                moveTo(12f, 20f)
+                curveTo(12f, 20f, 4f, 14.8f, 4f, 9.2f)
+                curveTo(4f, 6.4f, 6.2f, 4.3f, 8.7f, 4.3f)
+                curveTo(10.3f, 4.3f, 11.4f, 5.1f, 12f, 6.2f)
+                curveTo(12.6f, 5.1f, 13.7f, 4.3f, 15.3f, 4.3f)
+                curveTo(17.8f, 4.3f, 20f, 6.4f, 20f, 9.2f)
+                curveTo(20f, 14.8f, 12f, 20f, 12f, 20f)
+                close()
+            }
+        }
+    }
+
+    val HeartFilled: ImageVector by lazy {
+        stroked("HeartFilled") {
+            path(fill = SolidColor(Color.Black), stroke = null) {
+                moveTo(12f, 20.2f)
+                curveTo(12f, 20.2f, 3.8f, 14.9f, 3.8f, 9.2f)
+                curveTo(3.8f, 6.3f, 6.1f, 4.1f, 8.7f, 4.1f)
+                curveTo(10.3f, 4.1f, 11.4f, 4.9f, 12f, 6f)
+                curveTo(12.6f, 4.9f, 13.7f, 4.1f, 15.3f, 4.1f)
+                curveTo(17.9f, 4.1f, 20.2f, 6.3f, 20.2f, 9.2f)
+                curveTo(20.2f, 14.9f, 12f, 20.2f, 12f, 20.2f)
+                close()
+            }
+        }
+    }
+
+    val Expand: ImageVector by lazy {
+        stroked("Expand") {
+            strokePath(1.9f) {
+                moveTo(14.5f, 4.5f); horizontalLineTo(19.5f); verticalLineTo(9.5f)
+                moveTo(19.5f, 4.5f); lineTo(13.5f, 10.5f)
+                moveTo(9.5f, 19.5f); horizontalLineTo(4.5f); verticalLineTo(14.5f)
+                moveTo(4.5f, 19.5f); lineTo(10.5f, 13.5f)
+            }
+        }
+    }
 }
+
