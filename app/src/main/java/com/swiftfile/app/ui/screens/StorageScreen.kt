@@ -40,6 +40,7 @@ import com.swiftfile.app.ui.components.GlassButtonGroupItem
 import com.swiftfile.app.ui.components.StorageBudgetDonutCard
 import com.swiftfile.app.ui.icons.SwiftIcons
 import com.swiftfile.app.ui.theme.ContentCardSurface
+import com.swiftfile.app.ui.theme.LiquidGlassSurface
 import com.swiftfile.app.ui.theme.LocalSwiftPalette
 
 @Composable
@@ -110,9 +111,10 @@ fun StorageScreenV3(
                     color = palette.label,
                     modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
                 )
-                ContentCardSurface(
+                LiquidGlassSurface(
                     shape = cardShape,
-                    elevation = 1.dp,
+                    intensity = settings.glassIntensity,
+                    elevation = 6.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
@@ -153,9 +155,10 @@ fun StorageScreenV3(
                     color = palette.label,
                     modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
                 )
-                ContentCardSurface(
+                LiquidGlassSurface(
                     shape = cardShape,
-                    elevation = 1.dp,
+                    intensity = settings.glassIntensity,
+                    elevation = 6.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {

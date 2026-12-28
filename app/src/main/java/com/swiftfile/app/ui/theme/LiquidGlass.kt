@@ -142,6 +142,16 @@ fun LiquidGlassSurface(
             )
             .clip(shape)
             .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
+            .background(
+                Brush.linearGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.White.copy(alpha = if (palette.isDark) 0.12f else 0.42f),
+                        0.28f to Color.White.copy(alpha = 0.0f),
+                        0.82f to Color.Transparent,
+                        1.0f to Color.White.copy(alpha = if (palette.isDark) 0.06f else 0.22f)
+                    )
+                )
+            )
             .border(width = 1.dp, brush = rimBrush, shape = shape),
         content = content
     )

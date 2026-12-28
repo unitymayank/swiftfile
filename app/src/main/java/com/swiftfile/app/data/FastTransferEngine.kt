@@ -1178,6 +1178,111 @@ object FastTransferEngine {
         )
     }.flowOn(Dispatchers.IO)
 
+    /**
+     * Streams all files matching [category] recursively under [rootPath] using
+     * fast iterative BFS. Emits progressive sorted snapshots so the UI stays
+     * responsive and shows results immediately instead of only the current folder.
+     */
+    fun scanCategoryFiles(
+        rootPath: String,
+        category: FileCategory,
+        showHidden: Boolean = false,
+        sortOrder: SortOrder = SortOrder.DATE,
+        ascending: Boolean = false,
+        maxResults: Int = 2500
+    ): Flow<List<FileEntry>> = flow {
+        if (category == FileCategory.ALL) {
+            emit(emptyList())
+            return@flow
+        }
+
+        val root = try {
+            Paths.get(rootPath)
+        } catch (_: InvalidPathException) {
+            emit(emptyList())
+            return@flow
+        }
+
+        val results = ArrayList<FileEntry>(128)
+        val queue = ArrayDeque<Pair<Path, Int>>(64)
+        queue.add(root to 0)
+        var dirsVisited = 0
+        var lastEmitMs = System.currentTimeMillis()
+
+        fun sortedCopy(): List<FileEntry> {
+            val cmp = when (sortOrder) {
+                SortOrder.NAME -> Comparator<FileEntry> { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
+                SortOrder.SIZE -> Comparator<FileEntry> { a, b -> a.sizeBytes.compareTo(b.sizeBytes) }
+                SortOrder.DATE -> Comparator<FileEntry> { a, b -> a.lastModifiedMs.compareTo(b.lastModifiedMs) }
+                SortOrder.TYPE -> Comparator<FileEntry> { a, b ->
+                    val c = a.extension.compareTo(b.extension, ignoreCase = true)
+                    if (c != 0) c else a.name.compareTo(b.name, ignoreCase = true)
+                }
+            }
+            return results.sortedWith(if (ascending) cmp else cmp.reversed())
+        }
+
+        while (queue.isNotEmpty() && dirsVisited < 12000 && results.size < maxResults) {
+            currentCoroutineContext().ensureActive()
+            val (dir, depth) = queue.removeFirst()
+            dirsVisited++
+
+            try {
+                Files.newDirectoryStream(dir).use { ds ->
+                    for (path in ds) {
+                        currentCoroutineContext().ensureActive()
+                        if (results.size >= maxResults) break
+                        val name = path.fileName?.toString() ?: continue
+                        if (!showHidden && name.startsWith('.')) continue
+                        if (Files.isSymbolicLink(path)) continue
+
+                        val attrs = try {
+                            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                        } catch (_: Exception) {
+                            continue
+                        }
+
+                        if (attrs.isDirectory) {
+                            if (depth < 12 && name != "Android" && name != ".swiftfile_trash") {
+                                queue.add(path to (depth + 1))
+                            }
+                        } else if (attrs.isRegularFile) {
+                            val dot = name.lastIndexOf('.')
+                            val ext = if (dot > 0 && dot < name.length - 1) {
+                                name.substring(dot + 1).lowercase(Locale.ROOT)
+                            } else ""
+                            val entry = FileEntry(
+                                name = name,
+                                path = path.toString(),
+                                isDirectory = false,
+                                sizeBytes = attrs.size(),
+                                lastModifiedMs = attrs.lastModifiedTime().toMillis(),
+                                extension = ext
+                            )
+                            if (category.matches(entry)) {
+                                results.add(entry)
+                            }
+                        }
+                    }
+                }
+            } catch (_: DirectoryIteratorException) {
+                continue
+            } catch (_: SecurityException) {
+                continue
+            } catch (_: IOException) {
+                continue
+            }
+
+            val now = System.currentTimeMillis()
+            if (now - lastEmitMs >= 140L) {
+                lastEmitMs = now
+                emit(sortedCopy())
+            }
+        }
+
+        emit(sortedCopy())
+    }.flowOn(Dispatchers.IO)
+
     fun formatBytes(bytes: Long): String {
         if (bytes < 0L) return "Folder"
         if (bytes < 1024L) return "$bytes B"

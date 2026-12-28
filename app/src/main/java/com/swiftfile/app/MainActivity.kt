@@ -471,6 +471,8 @@ fun SwiftFileApp(
 
     var entries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var categoryResults by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var isCategoryLoading by remember { mutableStateOf(false) }
     var recentFiles by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var trashItems by remember { mutableStateOf<List<TrashItem>>(emptyList()) }
     var storageBreakdown by remember { mutableStateOf(StorageBreakdown(scanning = true)) }
@@ -569,15 +571,20 @@ fun SwiftFileApp(
         if (settings.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
-    val visibleEntries = remember(entries, searchResults, searchQuery, selectedCategory, sortOrder, sortAscending, settings.foldersFirst) {
-        val raw = if (searchQuery.isBlank()) entries
-        else {
+    val visibleEntries = remember(entries, searchResults, categoryResults, searchQuery, selectedCategory, sortOrder, sortAscending, settings.foldersFirst) {
+        val raw = if (searchQuery.isBlank()) {
+            if (selectedCategory == FileCategory.ALL) entries else categoryResults
+        } else {
             val q = searchQuery.trim()
-            if (q.contains('*') || q.contains('?')) entries.filter { matchesWildcard(it.name, q) }
-            else searchResults
+            if (q.contains('*') || q.contains('?')) {
+                val base = if (selectedCategory == FileCategory.ALL) entries else categoryResults
+                base.filter { matchesWildcard(it.name, q) }
+            } else {
+                searchResults
+            }
         }
         val filtered = if (selectedCategory == FileCategory.ALL) raw else raw.filter { selectedCategory.matches(it) }
-        if (sortOrder == SortOrder.TYPE) {
+        if (sortOrder == SortOrder.TYPE && (searchQuery.isNotBlank() || selectedCategory == FileCategory.ALL)) {
             val cmp = Comparator<FileEntry> { a, b ->
                 val c = a.extension.compareTo(b.extension, ignoreCase = true)
                 val r = if (c != 0) c else a.name.compareTo(b.name, ignoreCase = true)
@@ -664,6 +671,26 @@ fun SwiftFileApp(
             entries = FastTransferEngine.listDirectory(currentPath, engineSort, settings.showHidden, sortAscending, settings.foldersFirst)
         } finally {
             isDirLoading = false
+        }
+    }
+
+    LaunchedEffect(currentPath, selectedCategory, sortOrder, sortAscending, settings.showHidden, refreshTick) {
+        if (selectedCategory == FileCategory.ALL) {
+            categoryResults = emptyList()
+            isCategoryLoading = false
+        } else {
+            isCategoryLoading = true
+            try {
+                FastTransferEngine.scanCategoryFiles(
+                    rootPath = currentPath,
+                    category = selectedCategory,
+                    showHidden = settings.showHidden,
+                    sortOrder = sortOrder,
+                    ascending = sortAscending
+                ).collect { categoryResults = it }
+            } finally {
+                isCategoryLoading = false
+            }
         }
     }
 
@@ -826,7 +853,7 @@ fun SwiftFileApp(
                             entries = visibleEntries,
                             selectedSet = selectedSet,
                             viewMode = viewMode,
-                            isLoading = isDirLoading || isSearchLoading,
+                            isLoading = isDirLoading || isSearchLoading || isCategoryLoading,
                             hasBottomOverlay = selectedPaths.isNotEmpty() || clipboardPaths.isNotEmpty() || audioIndex >= 0,
                             settings = settings,
                             onNavigateUp = {
