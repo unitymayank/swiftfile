@@ -223,6 +223,7 @@ fun StorageScreenV3(
                                 FileCategory.VIDEO -> SwiftIcons.Video
                                 FileCategory.AUDIO -> SwiftIcons.Audio
                                 FileCategory.DOCS -> SwiftIcons.Document
+                                FileCategory.ARCHIVES -> SwiftIcons.Archive
                                 FileCategory.APKS -> SwiftIcons.PackageApk
                                 FileCategory.ALL -> SwiftIcons.FolderFilled
                             }

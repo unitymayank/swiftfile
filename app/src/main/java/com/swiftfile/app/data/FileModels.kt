@@ -16,7 +16,15 @@ data class FileEntry(
 enum class SortOrder(val label: String) {
     NAME("Name"),
     SIZE("Size"),
-    DATE("Date")
+    DATE("Date"),
+    TYPE("Type")
+}
+
+enum class ViewMode(val label: String) {
+    DETAILED("Detailed"),
+    COMPACT("Compact"),
+    GRID("Grid"),
+    GALLERY("Gallery")
 }
 
 enum class FileCategory(val label: String) {
@@ -25,6 +33,7 @@ enum class FileCategory(val label: String) {
     VIDEO("Video"),
     AUDIO("Audio"),
     DOCS("Docs"),
+    ARCHIVES("Archives"),
     APKS("APKs");
 
     fun matches(entry: FileEntry): Boolean {
@@ -36,7 +45,8 @@ enum class FileCategory(val label: String) {
             VIDEO -> entry.extension in VIDEO_EXTS
             AUDIO -> entry.extension in AUDIO_EXTS
             DOCS -> entry.extension in DOC_EXTS
-            APKS -> entry.extension == "apk"
+            ARCHIVES -> entry.extension in ARCHIVE_EXTS
+            APKS -> entry.extension in APK_BUNDLE_EXTS
         }
     }
 
@@ -44,7 +54,14 @@ enum class FileCategory(val label: String) {
         internal val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "svg")
         internal val VIDEO_EXTS = setOf("mp4", "mkv", "mov", "avi", "webm", "m4v", "3gp")
         internal val AUDIO_EXTS = setOf("mp3", "m4a", "flac", "wav", "ogg", "aac", "opus")
-        internal val DOC_EXTS = setOf("pdf", "txt", "md", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "json", "xml", "zip", "rar", "7z")
+        internal val DOC_EXTS = setOf("pdf", "txt", "md", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "json", "xml", "log", "ini", "cfg", "kt", "java", "py", "js", "ts", "html", "css", "yml", "yaml", "sh", "sql")
+        internal val ARCHIVE_EXTS = setOf(
+            "zip", "zipx", "jar", "war", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz",
+            "7z", "rar", "rar5", "lz4", "zst", "zstd", "br", "bz3", "lizard", "lz5", "lzma", "lzip",
+            "iso", "arj", "cab", "lzh", "lha", "xar", "z", "deb", "rpm", "mtz", "chm", "dmg",
+            "cpio", "cramfs", "img", "wim", "ecm", "egg", "alz", "001", "z01"
+        )
+        internal val APK_BUNDLE_EXTS = setOf("apk", "apks", "xapk", "apkm", "obb")
     }
 }
 
@@ -52,6 +69,22 @@ enum class ClipboardMode {
     COPY,
     MOVE
 }
+
+enum class ConflictAction {
+    REPLACE,
+    SKIP,
+    KEEP_BOTH
+}
+
+data class ConflictInfo(
+    val sourcePath: String,
+    val sourceName: String,
+    val sourceSize: Long,
+    val sourceModMs: Long,
+    val destPath: String,
+    val destSize: Long,
+    val destModMs: Long
+)
 
 data class StorageSnapshot(
     val totalBytes: Long = 0L,
@@ -95,6 +128,7 @@ data class TransferProgress(
 enum class AppTab(val label: String) {
     RECENTS("Recents"),
     BROWSE("Browse"),
+    TRASH("Trash"),
     STORAGE("Storage"),
     SETTINGS("Settings")
 }
@@ -127,3 +161,44 @@ data class StorageBreakdown(
     val scanning: Boolean = false
 )
 
+data class TrashItem(
+    val id: String,
+    val originalPath: String,
+    val originalName: String,
+    val trashPath: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val deletedAtMs: Long
+)
+
+data class ArchiveEntryInfo(
+    val name: String,
+    val displayName: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val compressedSizeBytes: Long,
+    val lastModifiedMs: Long,
+    val extension: String
+)
+
+enum class ArchiveCreateFormat(val label: String, val extension: String) {
+    ZIP("ZIP", "zip"),
+    TAR("TAR", "tar"),
+    TAR_GZ("TAR.GZ", "tar.gz"),
+    GZIP("GZIP", "gz")
+}
+
+data class ApkInfo(
+    val appLabel: String,
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val minSdk: Int
+)
+
+data class SavedPassword(
+    val id: String,
+    val label: String,
+    val scope: String, // "Named" or archive path
+    val secret: String
+)

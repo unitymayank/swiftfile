@@ -1,5 +1,9 @@
 package com.swiftfile.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -20,32 +24,48 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.swiftfile.app.data.AccentOption
+import com.swiftfile.app.data.AppPreferences
 import com.swiftfile.app.data.AppSettings
 import com.swiftfile.app.data.AppTab
 import com.swiftfile.app.data.CardStyle
 import com.swiftfile.app.data.CornerStyle
+import com.swiftfile.app.data.DateFormatOption
 import com.swiftfile.app.data.FastTransferEngine
+import com.swiftfile.app.data.FolderColorOption
+import com.swiftfile.app.data.FontScaleOption
 import com.swiftfile.app.data.GlassIntensity
 import com.swiftfile.app.data.MotionFeel
+import com.swiftfile.app.data.PasswordVault
 import com.swiftfile.app.data.RowDensity
+import com.swiftfile.app.data.SizeFormatOption
 import com.swiftfile.app.data.ThemeMode
 import com.swiftfile.app.data.TransferBufferPreset
+import com.swiftfile.app.data.TrashRetention
+import com.swiftfile.app.data.ViewMode
 import com.swiftfile.app.ui.icons.SwiftIcons
 import com.swiftfile.app.ui.theme.LiquidGlassSurface
 import com.swiftfile.app.ui.theme.LocalSwiftPalette
@@ -58,11 +78,16 @@ fun SettingsScreen(
     onClearCache: () -> Unit,
     onResetAppearance: () -> Unit
 ) {
+    val context = LocalContext.current
     val palette = LocalSwiftPalette.current
     val cardShape = RoundedCornerShape(palette.cardRadius)
 
+    var showVaultDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var savedPasswords by remember { mutableStateOf(PasswordVault.list(context)) }
+
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -80,7 +105,7 @@ fun SettingsScreen(
             LiquidGlassSurface(
                 shape = cardShape,
                 intensity = settings.glassIntensity,
-                elevation = 3.dp,
+                elevation = 4.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -91,362 +116,350 @@ fun SettingsScreen(
                         modifier = Modifier
                             .size(palette.rowIconSizeDp.dp)
                             .clip(RoundedCornerShape(palette.iconRadius))
-                            .background(palette.accent.copy(alpha = 0.16f)),
+                            .background(palette.folderTint.copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = SwiftIcons.FolderFilled,
-                            contentDescription = null,
-                            tint = palette.accent,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Icon(SwiftIcons.FolderFilled, contentDescription = null, tint = palette.folderTint, modifier = Modifier.size(24.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (settings.showExtensions) "DesignSystem.fig" else "DesignSystem",
+                            text = if (settings.showExtensions) "SwiftFile.apk" else "SwiftFile",
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Medium,
                             color = palette.label
                         )
                         if (settings.showMetadata) {
-                            Text(
-                                text = "4.2 MB  ·  Live preview",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = palette.labelSecondary
-                            )
+                            Text("4.2 MB  ·  Live preview", style = MaterialTheme.typography.labelMedium, color = palette.labelSecondary)
                         }
                     }
                     Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.accent)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.accent).padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text(
-                            text = settings.glassIntensity.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White
-                        )
+                        Text(settings.themeMode.label, style = MaterialTheme.typography.labelSmall, color = Color.White)
                     }
                 }
             }
         }
 
-        // APPEARANCE SECTION
+        // APPEARANCE STUDIO
         item(key = "sec_appearance") {
             SettingsGroup(title = "APPEARANCE", settings = settings) {
-                // Theme Mode
-                SettingsBlock(title = "Theme", icon = SwiftIcons.Palette, iconTint = palette.accent) {
-                    SegmentedChips(
-                        options = ThemeMode.entries,
-                        selected = settings.themeMode,
-                        label = { it.label },
-                        onSelect = { onUpdate(settings.copy(themeMode = it)) }
-                    )
+                SettingsBlock("Theme", SwiftIcons.Palette, palette.accent) {
+                    SegmentedChips(ThemeMode.entries, settings.themeMode, { it.label }) {
+                        onUpdate(settings.copy(themeMode = it))
+                    }
                 }
                 SettingsDivider()
 
-                // Accent Color
-                SettingsBlock(title = "Accent Color", icon = SwiftIcons.Sparkles, iconTint = palette.purple) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                SettingsBlock("Accent Color", SwiftIcons.Sparkles, palette.purple) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         AccentOption.entries.forEach { option ->
                             val swatch = Color(if (palette.isDark) option.darkHex else option.lightHex)
-                            val isSelected = option == settings.accent
+                            val isSel = option == settings.accent
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .background(swatch)
-                                    .then(
-                                        if (isSelected) Modifier.border(2.5.dp, palette.label, CircleShape)
-                                        else Modifier
-                                    )
+                                    .then(if (isSel) Modifier.border(2.5.dp, palette.label, CircleShape) else Modifier)
                                     .clickable { onUpdate(settings.copy(accent = option)) },
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (isSelected) {
-                                    Icon(
-                                        SwiftIcons.Check,
-                                        contentDescription = option.label,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                if (isSel) Icon(SwiftIcons.Check, contentDescription = option.label, tint = Color.White, modifier = Modifier.size(17.dp))
                             }
                         }
                     }
                 }
                 SettingsDivider()
 
-                // Liquid Glass Intensity
-                SettingsBlock(title = "Liquid Glass", icon = SwiftIcons.Layers, iconTint = palette.teal) {
-                    SegmentedChips(
-                        options = GlassIntensity.entries,
-                        selected = settings.glassIntensity,
-                        label = { it.label },
-                        onSelect = { onUpdate(settings.copy(glassIntensity = it)) }
-                    )
+                SettingsBlock("Folder Color", SwiftIcons.FolderFilled, palette.folderTint) {
+                    SegmentedChips(FolderColorOption.entries, settings.folderColor, { it.label }) {
+                        onUpdate(settings.copy(folderColor = it))
+                    }
                 }
                 SettingsDivider()
 
-                // Corner Style
-                SettingsBlock(title = "Corners", icon = SwiftIcons.GridView, iconTint = palette.orange) {
-                    SegmentedChips(
-                        options = CornerStyle.entries,
-                        selected = settings.cornerStyle,
-                        label = { it.label },
-                        onSelect = { onUpdate(settings.copy(cornerStyle = it)) }
-                    )
+                SettingsBlock("Liquid Glass", SwiftIcons.Layers, palette.teal) {
+                    SegmentedChips(GlassIntensity.entries, settings.glassIntensity, { it.label }) {
+                        onUpdate(settings.copy(glassIntensity = it))
+                    }
                 }
                 SettingsDivider()
 
-                // Row Density
-                SettingsBlock(title = "Row Density", icon = SwiftIcons.ListView, iconTint = palette.green) {
-                    SegmentedChips(
-                        options = RowDensity.entries,
-                        selected = settings.rowDensity,
-                        label = { it.label },
-                        onSelect = { onUpdate(settings.copy(rowDensity = it)) }
-                    )
+                SettingsBlock("Corners", SwiftIcons.GridView, palette.orange) {
+                    SegmentedChips(CornerStyle.entries, settings.cornerStyle, { it.label }) {
+                        onUpdate(settings.copy(cornerStyle = it))
+                    }
                 }
                 SettingsDivider()
 
-                // Card Style
-                SettingsBlock(title = "List Style", icon = SwiftIcons.Document, iconTint = palette.accent) {
-                    SegmentedChips(
-                        options = CardStyle.entries,
-                        selected = settings.cardStyle,
-                        label = { it.label },
-                        onSelect = { onUpdate(settings.copy(cardStyle = it)) }
-                    )
+                SettingsBlock("Row Density", SwiftIcons.ListView, palette.green) {
+                    SegmentedChips(RowDensity.entries, settings.rowDensity, { it.label }) {
+                        onUpdate(settings.copy(rowDensity = it))
+                    }
                 }
                 SettingsDivider()
 
-                // Animation Feel
-                SettingsBlock(title = "Animations", icon = SwiftIcons.Bolt, iconTint = palette.pink) {
-                    SegmentedChips(
-                        options = MotionFeel.entries,
-                        selected = settings.motionFeel,
-                        label = { it.label },
-                        onSelect = { onUpdate(settings.copy(motionFeel = it)) }
-                    )
+                SettingsBlock("Font Size", SwiftIcons.Document, palette.accent) {
+                    SegmentedChips(FontScaleOption.entries, settings.fontScale, { it.label }) {
+                        onUpdate(settings.copy(fontScale = it))
+                    }
                 }
                 SettingsDivider()
 
-                SettingsToggleRow(
-                    title = "Show image thumbnails",
-                    icon = SwiftIcons.Image,
-                    iconTint = palette.green,
-                    checked = settings.showThumbnails,
-                    onCheckedChange = { onUpdate(settings.copy(showThumbnails = it)) }
-                )
+                SettingsBlock("List Style", SwiftIcons.Layers, palette.purple) {
+                    SegmentedChips(CardStyle.entries, settings.cardStyle, { it.label }) {
+                        onUpdate(settings.copy(cardStyle = it))
+                    }
+                }
                 SettingsDivider()
 
-                SettingsToggleRow(
-                    title = "Show file extensions",
-                    icon = SwiftIcons.Document,
-                    iconTint = palette.gray,
-                    checked = settings.showExtensions,
-                    onCheckedChange = { onUpdate(settings.copy(showExtensions = it)) }
-                )
+                SettingsBlock("Animations", SwiftIcons.Bolt, palette.pink) {
+                    SegmentedChips(MotionFeel.entries, settings.motionFeel, { it.label }) {
+                        onUpdate(settings.copy(motionFeel = it))
+                    }
+                }
                 SettingsDivider()
 
-                SettingsToggleRow(
-                    title = "Show size & date details",
-                    icon = SwiftIcons.Info,
-                    iconTint = palette.teal,
-                    checked = settings.showMetadata,
-                    onCheckedChange = { onUpdate(settings.copy(showMetadata = it)) }
-                )
+                SettingsToggleRow("Show rich thumbnails", SwiftIcons.Image, palette.green, settings.showThumbnails) {
+                    onUpdate(settings.copy(showThumbnails = it))
+                }
                 SettingsDivider()
-
-                SettingsToggleRow(
-                    title = "Haptic feedback",
-                    icon = SwiftIcons.Bolt,
-                    iconTint = palette.orange,
-                    checked = settings.hapticsEnabled,
-                    onCheckedChange = { onUpdate(settings.copy(hapticsEnabled = it)) }
-                )
+                SettingsToggleRow("Show row dividers", SwiftIcons.ListView, palette.gray, settings.showDividers) {
+                    onUpdate(settings.copy(showDividers = it))
+                }
+                SettingsDivider()
+                SettingsToggleRow("Show file extensions", SwiftIcons.Document, palette.teal, settings.showExtensions) {
+                    onUpdate(settings.copy(showExtensions = it))
+                }
+                SettingsDivider()
+                SettingsToggleRow("Show size & date details", SwiftIcons.Info, palette.accent, settings.showMetadata) {
+                    onUpdate(settings.copy(showMetadata = it))
+                }
+                SettingsDivider()
+                SettingsToggleRow("Haptic feedback", SwiftIcons.Bolt, palette.orange, settings.hapticsEnabled) {
+                    onUpdate(settings.copy(hapticsEnabled = it))
+                }
             }
         }
 
-        // FILE MANAGER SECTION
+        // FILE MANAGER BEHAVIOR
         item(key = "sec_fm") {
             SettingsGroup(title = "FILE MANAGER", settings = settings) {
-                SettingsBlock(title = "Start Tab", icon = SwiftIcons.FolderFilled, iconTint = palette.accent) {
-                    SegmentedChips(
-                        options = listOf(AppTab.RECENTS, AppTab.BROWSE, AppTab.STORAGE),
-                        selected = settings.defaultTab,
-                        label = { it.label },
-                        onSelect = { onUpdate(settings.copy(defaultTab = it)) }
-                    )
+                SettingsBlock("Start Tab", SwiftIcons.FolderFilled, palette.accent) {
+                    SegmentedChips(listOf(AppTab.RECENTS, AppTab.BROWSE, AppTab.STORAGE), settings.defaultTab, { it.label }) {
+                        onUpdate(settings.copy(defaultTab = it))
+                    }
                 }
                 SettingsDivider()
-
-                SettingsBlock(title = "Transfer Buffer", icon = SwiftIcons.Bolt, iconTint = palette.orange) {
-                    SegmentedChips(
-                        options = TransferBufferPreset.entries,
-                        selected = settings.transferBuffer,
-                        label = { it.label },
-                        onSelect = { onUpdate(settings.copy(transferBuffer = it)) }
-                    )
+                SettingsBlock("Default View", SwiftIcons.GridView, palette.purple) {
+                    SegmentedChips(ViewMode.entries, settings.defaultViewMode, { it.label }) {
+                        onUpdate(settings.copy(defaultViewMode = it))
+                    }
                 }
                 SettingsDivider()
-
-                SettingsToggleRow(
-                    title = "Open in Grid view by default",
-                    icon = SwiftIcons.GridView,
-                    iconTint = palette.purple,
-                    checked = settings.defaultGridView,
-                    onCheckedChange = { onUpdate(settings.copy(defaultGridView = it)) }
-                )
+                SettingsBlock("Date Format", SwiftIcons.Clock, palette.teal) {
+                    SegmentedChips(DateFormatOption.entries, settings.dateFormat, { it.label }) {
+                        onUpdate(settings.copy(dateFormat = it))
+                    }
+                }
                 SettingsDivider()
-
-                SettingsToggleRow(
-                    title = "Show hidden files",
-                    icon = SwiftIcons.FolderOutline,
-                    iconTint = palette.gray,
-                    checked = settings.showHidden,
-                    onCheckedChange = { onUpdate(settings.copy(showHidden = it)) }
-                )
+                SettingsBlock("Size Format", SwiftIcons.Storage, palette.orange) {
+                    SegmentedChips(SizeFormatOption.entries, settings.sizeFormat, { it.label }) {
+                        onUpdate(settings.copy(sizeFormat = it))
+                    }
+                }
                 SettingsDivider()
-
-                SettingsToggleRow(
-                    title = "Keep folders on top",
-                    icon = SwiftIcons.Sort,
-                    iconTint = palette.teal,
-                    checked = settings.foldersFirst,
-                    onCheckedChange = { onUpdate(settings.copy(foldersFirst = it)) }
-                )
+                SettingsBlock("Transfer Buffer", SwiftIcons.Bolt, palette.green) {
+                    SegmentedChips(TransferBufferPreset.entries, settings.transferBuffer, { it.label }) {
+                        onUpdate(settings.copy(transferBuffer = it))
+                    }
+                }
                 SettingsDivider()
-
-                SettingsToggleRow(
-                    title = "Global search from anywhere",
-                    icon = SwiftIcons.Search,
-                    iconTint = palette.accent,
-                    checked = settings.globalSearch,
-                    onCheckedChange = { onUpdate(settings.copy(globalSearch = it)) }
-                )
+                SettingsBlock("Trash Retention", SwiftIcons.Trash, palette.red) {
+                    SegmentedChips(TrashRetention.entries, settings.trashRetention, { it.label }) {
+                        onUpdate(settings.copy(trashRetention = it))
+                    }
+                }
                 SettingsDivider()
-
-                SettingsToggleRow(
-                    title = "Confirm before delete",
-                    icon = SwiftIcons.Shield,
-                    iconTint = palette.red,
-                    checked = settings.confirmDelete,
-                    onCheckedChange = { onUpdate(settings.copy(confirmDelete = it)) }
-                )
+                SettingsToggleRow("Move deletes to Trash", SwiftIcons.Restore, palette.accent, settings.useTrash) {
+                    onUpdate(settings.copy(useTrash = it))
+                }
+                SettingsDivider()
+                SettingsToggleRow("Show hidden files", SwiftIcons.FolderOutline, palette.gray, settings.showHidden) {
+                    onUpdate(settings.copy(showHidden = it))
+                }
+                SettingsDivider()
+                SettingsToggleRow("Keep folders on top", SwiftIcons.Sort, palette.teal, settings.foldersFirst) {
+                    onUpdate(settings.copy(foldersFirst = it))
+                }
+                SettingsDivider()
+                SettingsToggleRow("Global search from anywhere", SwiftIcons.Search, palette.accent, settings.globalSearch) {
+                    onUpdate(settings.copy(globalSearch = it))
+                }
+                SettingsDivider()
+                SettingsToggleRow("Keep screen on during transfers", SwiftIcons.Bolt, palette.orange, settings.keepScreenOn) {
+                    onUpdate(settings.copy(keepScreenOn = it))
+                }
+                SettingsDivider()
+                SettingsToggleRow("Confirm before delete", SwiftIcons.Shield, palette.red, settings.confirmDelete) {
+                    onUpdate(settings.copy(confirmDelete = it))
+                }
             }
         }
 
-        // CACHE & ABOUT SECTION
-        item(key = "sec_about") {
-            SettingsGroup(title = "CACHE & ABOUT", settings = settings) {
+        // SECURITY, BACKUP & ABOUT
+        item(key = "sec_security") {
+            SettingsGroup(title = "SECURITY & BACKUP", settings = settings) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onClearCache)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { showVaultDialog = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIconBadge(SwiftIcons.Lock, palette.purple)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Password Vault", style = MaterialTheme.typography.bodyLarge, color = palette.label)
+                        Text("Android Keystore AES-256-GCM · ${savedPasswords.size} saved", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary)
+                    }
+                    Icon(SwiftIcons.ChevronRight, contentDescription = null, tint = palette.labelTertiary, modifier = Modifier.size(16.dp))
+                }
+                SettingsDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        val json = AppPreferences.exportJson(settings)
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("swiftfile_settings", json))
+                        Toast.makeText(context, "Settings JSON copied to clipboard", Toast.LENGTH_SHORT).show()
+                    }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIconBadge(SwiftIcons.Copy, palette.accent)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Export settings (JSON)", style = MaterialTheme.typography.bodyLarge, color = palette.label)
+                }
+                SettingsDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { showImportDialog = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsIconBadge(SwiftIcons.Paste, palette.green)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Import settings (JSON)", style = MaterialTheme.typography.bodyLarge, color = palette.label)
+                }
+                SettingsDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onClearCache).padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SettingsIconBadge(SwiftIcons.Trash, palette.orange)
                     Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = "Clear thumbnail cache",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = palette.label,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = FastTransferEngine.formatBytes(cacheBytes.toLong()),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.labelSecondary
-                    )
+                    Text("Clear thumbnail cache", style = MaterialTheme.typography.bodyLarge, color = palette.label, modifier = Modifier.weight(1f))
+                    Text(FastTransferEngine.formatBytes(cacheBytes.toLong()), style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary)
                 }
                 SettingsDivider()
-
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onResetAppearance)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onResetAppearance).padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SettingsIconBadge(SwiftIcons.Refresh, palette.accent)
                     Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = "Reset appearance defaults",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = palette.accentText
-                    )
+                    Text("Reset appearance defaults", style = MaterialTheme.typography.bodyLarge, color = palette.accentText)
                 }
                 SettingsDivider()
-
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SettingsIconBadge(SwiftIcons.Info, palette.green)
+                    SettingsIconBadge(SwiftIcons.Shield, palette.green)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("SwiftFile", style = MaterialTheme.typography.bodyLarge, color = palette.label)
-                        Text(
-                            "Zero-copy NIO · Liquid Glass · SHA-256 Tools",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.labelSecondary
-                        )
+                        Text("SwiftFile v4.0.0", style = MaterialTheme.typography.bodyLarge, color = palette.label)
+                        Text("Zero INTERNET permission · 100% Offline", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary)
                     }
-                    Text("v3.0.0", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary)
                 }
             }
         }
     }
+
+    if (showVaultDialog) {
+        var newLabel by remember { mutableStateOf("") }
+        var newSecret by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showVaultDialog = false },
+            containerColor = palette.bgElevated,
+            title = { Text("Encrypted Password Vault", color = palette.label) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    savedPasswords.forEach { pw ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(pw.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.label)
+                                Text(pw.scope, style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary)
+                            }
+                            IconButton(onClick = {
+                                PasswordVault.remove(context, pw.id)
+                                savedPasswords = PasswordVault.list(context)
+                            }) { Icon(SwiftIcons.Trash, contentDescription = "Remove", tint = palette.red, modifier = Modifier.size(18.dp)) }
+                        }
+                    }
+                    OutlinedTextField(value = newLabel, onValueChange = { newLabel = it }, label = { Text("Label (e.g. Work ZIP)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = newSecret, onValueChange = { newSecret = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = newLabel.isNotBlank() && newSecret.isNotBlank(), onClick = {
+                    PasswordVault.add(context, newLabel, newSecret)
+                    savedPasswords = PasswordVault.list(context)
+                    newLabel = ""
+                    newSecret = ""
+                }) { Text("Save", color = palette.accentText) }
+            },
+            dismissButton = { TextButton(onClick = { showVaultDialog = false }) { Text("Done", color = palette.labelSecondary) } }
+        )
+    }
+
+    if (showImportDialog) {
+        var raw by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            containerColor = palette.bgElevated,
+            title = { Text("Import Settings JSON", color = palette.label) },
+            text = {
+                OutlinedTextField(value = raw, onValueChange = { raw = it }, placeholder = { Text("Paste exported JSON") }, modifier = Modifier.fillMaxWidth().height(120.dp))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val imported = AppPreferences.importJson(raw, settings)
+                    if (imported != null) {
+                        onUpdate(imported)
+                        Toast.makeText(context, "Settings imported", Toast.LENGTH_SHORT).show()
+                        showImportDialog = false
+                    } else {
+                        Toast.makeText(context, "Invalid JSON", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Import", color = palette.accentText) }
+            },
+            dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Cancel", color = palette.labelSecondary) } }
+        )
+    }
 }
 
 @Composable
-private fun SettingsGroup(
-    title: String,
-    settings: AppSettings,
-    content: @Composable () -> Unit
-) {
+private fun SettingsGroup(title: String, settings: AppSettings, content: @Composable () -> Unit) {
     val palette = LocalSwiftPalette.current
     Column {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.labelSecondary,
-            modifier = Modifier.padding(start = 12.dp, bottom = 6.dp)
-        )
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(palette.cardRadius),
-            intensity = settings.glassIntensity,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(content = { content() })
+        Text(title, style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+        LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity, modifier = Modifier.fillMaxWidth()) {
+            Column { content() }
         }
     }
 }
 
 @Composable
-private fun SettingsBlock(
-    title: String,
-    icon: ImageVector,
-    iconTint: Color,
-    content: @Composable () -> Unit
-) {
+private fun SettingsBlock(title: String, icon: ImageVector, iconTint: Color, content: @Composable () -> Unit) {
     val palette = LocalSwiftPalette.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SettingsIconBadge(icon, iconTint)
             Spacer(Modifier.width(12.dp))
@@ -457,104 +470,49 @@ private fun SettingsBlock(
 }
 
 @Composable
-private fun SettingsToggleRow(
-    title: String,
-    icon: ImageVector,
-    iconTint: Color,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
+private fun SettingsToggleRow(title: String, icon: ImageVector, iconTint: Color, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val palette = LocalSwiftPalette.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIconBadge(icon, iconTint)
         Spacer(Modifier.width(12.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = palette.label,
-            modifier = Modifier.weight(1f)
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = palette.accent)
-        )
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = palette.label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(checkedTrackColor = palette.accent))
     }
 }
 
 @Composable
 private fun SettingsIconBadge(icon: ImageVector, tint: Color) {
     Box(
-        modifier = Modifier
-            .size(30.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(tint.copy(alpha = 0.16f)),
+        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
-    }
+    ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp)) }
 }
 
 @Composable
 private fun SettingsDivider() {
     val palette = LocalSwiftPalette.current
-    HorizontalDivider(
-        thickness = 0.5.dp,
-        color = palette.separator,
-        modifier = Modifier.padding(start = 58.dp)
-    )
+    HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 58.dp))
 }
 
 @Composable
-private fun <T> SegmentedChips(
-    options: List<T>,
-    selected: T,
-    label: (T) -> String,
-    onSelect: (T) -> Unit
-) {
+private fun <T> SegmentedChips(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
     val palette = LocalSwiftPalette.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(11.dp))
-            .background(palette.bgPill)
-            .padding(3.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(palette.bgPill).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         options.forEach { option ->
-            val isSelected = option == selected
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) palette.accent else Color.Transparent,
-                animationSpec = tween(160),
-                label = "segBg"
-            )
-            val fg by animateColorAsState(
-                targetValue = if (isSelected) Color.White else palette.label,
-                animationSpec = tween(160),
-                label = "segFg"
-            )
+            val isSel = option == selected
+            val bg by animateColorAsState(if (isSel) palette.accent else Color.Transparent, tween(160), label = "segBg")
+            val fg by animateColorAsState(if (isSel) Color.White else palette.label, tween(160), label = "segFg")
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(bg)
-                    .clickable { onSelect(option) }
-                    .padding(vertical = 8.dp),
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(bg).clickable { onSelect(option) }.padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = label(option),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = fg,
-                    maxLines = 1
-                )
+                Text(label(option), style = MaterialTheme.typography.labelSmall, fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium, color = fg, maxLines = 1)
             }
         }
     }

@@ -17,15 +17,15 @@ import androidx.compose.ui.unit.sp
 import com.swiftfile.app.data.AccentOption
 import com.swiftfile.app.data.AppSettings
 import com.swiftfile.app.data.CardStyle
-import com.swiftfile.app.data.CornerStyle
+import com.swiftfile.app.data.FolderColorOption
 import com.swiftfile.app.data.MotionFeel
-import com.swiftfile.app.data.RowDensity
 import com.swiftfile.app.data.ThemeMode
 
 @Immutable
 data class SwiftPalette(
     val isDark: Boolean,
     val isAmoled: Boolean,
+    val isEink: Boolean,
     val bgGrouped: Color,
     val bgCard: Color,
     val bgElevated: Color,
@@ -37,6 +37,7 @@ data class SwiftPalette(
     val accent: Color,
     val accentFill: Color,
     val accentText: Color,
+    val folderTint: Color,
     val green: Color,
     val orange: Color,
     val purple: Color,
@@ -60,12 +61,51 @@ data class SwiftPalette(
 }
 
 private fun buildPalette(settings: AppSettings, systemDark: Boolean): SwiftPalette {
+    val isEink = settings.themeMode == ThemeMode.EINK
     val isDark = when (settings.themeMode) {
         ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
+        ThemeMode.LIGHT, ThemeMode.EINK -> false
         ThemeMode.DARK, ThemeMode.AMOLED -> true
     }
     val isAmoled = settings.themeMode == ThemeMode.AMOLED
+
+    if (isEink) {
+        return SwiftPalette(
+            isDark = false,
+            isAmoled = false,
+            isEink = true,
+            bgGrouped = Color(0xFFFFFFFF),
+            bgCard = Color(0xFFFFFFFF),
+            bgElevated = Color(0xFFF5F5F5),
+            bgPill = Color(0xFFEEEEEE),
+            separator = Color(0xFF000000),
+            label = Color(0xFF000000),
+            labelSecondary = Color(0xFF333333),
+            labelTertiary = Color(0xFF666666),
+            accent = Color(0xFF000000),
+            accentFill = Color(0xFF000000),
+            accentText = Color(0xFF000000),
+            folderTint = Color(0xFF000000),
+            green = Color(0xFF222222),
+            orange = Color(0xFF333333),
+            purple = Color(0xFF222222),
+            teal = Color(0xFF333333),
+            pink = Color(0xFF222222),
+            red = Color(0xFF000000),
+            redFill = Color(0xFF000000),
+            gray = Color(0xFF555555),
+            tabBarSurface = Color(0xFFFFFFFF),
+            tabBarBorder = Color(0xFF000000),
+            tabActiveBg = Color(0xFFE5E5E5),
+            cardCornerDp = settings.cornerStyle.cardDp,
+            iconCornerDp = settings.cornerStyle.iconDp,
+            rowVerticalPadDp = settings.rowDensity.verticalPadDp,
+            rowIconSizeDp = settings.rowDensity.iconSizeDp,
+            cardStyle = settings.cardStyle,
+            motionFeel = MotionFeel.REDUCED
+        )
+    }
+
     val accent = Color(if (isDark) settings.accent.darkHex else settings.accent.lightHex)
     val accentFill = if (isDark) accent else Color(
         when (settings.accent) {
@@ -78,22 +118,26 @@ private fun buildPalette(settings: AppSettings, systemDark: Boolean): SwiftPalet
         }
     )
     val accentText = if (isDark) accent else accentFill
+    val folderTint = if (settings.folderColor == FolderColorOption.MATCH) accent
+    else Color(if (isDark) settings.folderColor.darkHex else settings.folderColor.lightHex)
 
     return if (isDark) {
         SwiftPalette(
             isDark = true,
             isAmoled = isAmoled,
-            bgGrouped = if (isAmoled) Color(0xFF000000) else Color(0xFF0B0B0F),
-            bgCard = if (isAmoled) Color(0xFF121214) else Color(0xFF1C1C1E),
-            bgElevated = if (isAmoled) Color(0xFF1C1C1F) else Color(0xFF2C2C2E),
-            bgPill = Color(0x3D787880),
+            isEink = false,
+            bgGrouped = if (isAmoled) Color(0xFF000000) else Color(0xFF090A10),
+            bgCard = if (isAmoled) Color(0xFF101013) else Color(0xFF1B1C22),
+            bgElevated = if (isAmoled) Color(0xFF1A1A1E) else Color(0xFF2B2C34),
+            bgPill = Color(0x3F787880),
             separator = Color(0x5E545458),
             label = Color(0xFFFFFFFF),
-            labelSecondary = Color(0x9EEBEBF5),
+            labelSecondary = Color(0xA6EBEBF5),
             labelTertiary = Color(0x4DEBEBF5),
             accent = accent,
             accentFill = accentFill,
             accentText = accentText,
+            folderTint = folderTint,
             green = Color(0xFF30D158),
             orange = Color(0xFFFF9F0A),
             purple = Color(0xFFBF5AF2),
@@ -102,9 +146,9 @@ private fun buildPalette(settings: AppSettings, systemDark: Boolean): SwiftPalet
             red = Color(0xFFFF453A),
             redFill = Color(0xFFD83B31),
             gray = Color(0xFF8E8E93),
-            tabBarSurface = if (isAmoled) Color(0xEE141416) else Color(0xEB1C1C1E),
-            tabBarBorder = Color(0x28FFFFFF),
-            tabActiveBg = accent.copy(alpha = 0.18f),
+            tabBarSurface = if (isAmoled) Color(0xE8121215) else Color(0xE01C1D24),
+            tabBarBorder = Color(0x30FFFFFF),
+            tabActiveBg = accent.copy(alpha = 0.22f),
             cardCornerDp = settings.cornerStyle.cardDp,
             iconCornerDp = settings.cornerStyle.iconDp,
             rowVerticalPadDp = settings.rowDensity.verticalPadDp,
@@ -116,7 +160,8 @@ private fun buildPalette(settings: AppSettings, systemDark: Boolean): SwiftPalet
         SwiftPalette(
             isDark = false,
             isAmoled = false,
-            bgGrouped = Color(0xFFF2F2F7),
+            isEink = false,
+            bgGrouped = Color(0xFFF0F2F7),
             bgCard = Color(0xFFFFFFFF),
             bgElevated = Color(0xFFFFFFFF),
             bgPill = Color(0x1F787880),
@@ -127,6 +172,7 @@ private fun buildPalette(settings: AppSettings, systemDark: Boolean): SwiftPalet
             accent = accent,
             accentFill = accentFill,
             accentText = accentText,
+            folderTint = folderTint,
             green = Color(0xFF34C759),
             orange = Color(0xFFFF9500),
             purple = Color(0xFFAF52DE),
@@ -135,9 +181,9 @@ private fun buildPalette(settings: AppSettings, systemDark: Boolean): SwiftPalet
             red = Color(0xFFFF3B30),
             redFill = Color(0xFFDE332A),
             gray = Color(0xFF8E8E93),
-            tabBarSurface = Color(0xF0FFFFFF),
-            tabBarBorder = Color(0x18000000),
-            tabActiveBg = accent.copy(alpha = 0.12f),
+            tabBarSurface = Color(0xE8FFFFFF),
+            tabBarBorder = Color(0x1C000000),
+            tabActiveBg = accent.copy(alpha = 0.14f),
             cardCornerDp = settings.cornerStyle.cardDp,
             iconCornerDp = settings.cornerStyle.iconDp,
             rowVerticalPadDp = settings.rowDensity.verticalPadDp,
@@ -152,51 +198,15 @@ val LocalSwiftPalette = staticCompositionLocalOf {
     buildPalette(AppSettings(), systemDark = false)
 }
 
-private val SwiftTypography = Typography(
-    displaySmall = TextStyle(
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.6).sp
-    ),
-    headlineSmall = TextStyle(
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp
-    ),
-    titleMedium = TextStyle(
-        fontSize = 17.sp,
-        lineHeight = 22.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.2).sp
-    ),
-    bodyLarge = TextStyle(
-        fontSize = 16.sp,
-        lineHeight = 21.sp,
-        fontWeight = FontWeight.Normal,
-        letterSpacing = (-0.1).sp
-    ),
-    bodyMedium = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 19.sp,
-        fontWeight = FontWeight.Normal
-    ),
-    labelLarge = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.SemiBold
-    ),
-    labelMedium = TextStyle(
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.Medium
-    ),
-    labelSmall = TextStyle(
-        fontSize = 11.sp,
-        lineHeight = 13.sp,
-        fontWeight = FontWeight.Medium
-    )
+private fun buildTypography(scale: Float) = Typography(
+    displaySmall = TextStyle(fontSize = (31f * scale).sp, lineHeight = (36f * scale).sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp),
+    headlineSmall = TextStyle(fontSize = (22f * scale).sp, lineHeight = (27f * scale).sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
+    titleMedium = TextStyle(fontSize = (17f * scale).sp, lineHeight = (22f * scale).sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+    bodyLarge = TextStyle(fontSize = (16f * scale).sp, lineHeight = (21f * scale).sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.1).sp),
+    bodyMedium = TextStyle(fontSize = (14f * scale).sp, lineHeight = (19f * scale).sp, fontWeight = FontWeight.Normal),
+    labelLarge = TextStyle(fontSize = (14f * scale).sp, lineHeight = (18f * scale).sp, fontWeight = FontWeight.SemiBold),
+    labelMedium = TextStyle(fontSize = (12f * scale).sp, lineHeight = (16f * scale).sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontSize = (11f * scale).sp, lineHeight = (13f * scale).sp, fontWeight = FontWeight.Medium)
 )
 
 @Composable
@@ -238,7 +248,7 @@ fun SwiftFileTheme(
     CompositionLocalProvider(LocalSwiftPalette provides palette) {
         MaterialTheme(
             colorScheme = colors,
-            typography = SwiftTypography,
+            typography = buildTypography(settings.fontScale.factor),
             content = content
         )
     }

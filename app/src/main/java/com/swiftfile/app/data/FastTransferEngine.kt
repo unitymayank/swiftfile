@@ -182,6 +182,10 @@ object FastTransferEngine {
                     val cmp = a.lastModifiedMs.compareTo(b.lastModifiedMs)
                     if (cmp != 0) if (ascending) cmp else -cmp else a.name.compareTo(b.name, ignoreCase = true)
                 }
+                SortOrder.TYPE -> {
+                    val cmp = a.extension.compareTo(b.extension, ignoreCase = true)
+                    if (cmp != 0) if (ascending) cmp else -cmp else a.name.compareTo(b.name, ignoreCase = true)
+                }
             }
         }
         val comparator = if (foldersFirst) {

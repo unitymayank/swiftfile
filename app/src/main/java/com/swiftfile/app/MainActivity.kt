@@ -14,6 +14,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -25,7 +27,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -57,7 +58,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -82,11 +82,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -127,9 +125,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -146,9 +141,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.swiftfile.app.data.AdvancedTools
+import com.swiftfile.app.data.ApkInfo
 import com.swiftfile.app.data.AppPreferences
 import com.swiftfile.app.data.AppSettings
 import com.swiftfile.app.data.AppTab
+import com.swiftfile.app.data.ArchiveEngine
 import com.swiftfile.app.data.BatchRenameMode
 import com.swiftfile.app.data.CardStyle
 import com.swiftfile.app.data.ClipboardMode
@@ -163,10 +160,22 @@ import com.swiftfile.app.data.SortOrder
 import com.swiftfile.app.data.StorageBreakdown
 import com.swiftfile.app.data.ThumbnailCache
 import com.swiftfile.app.data.TransferProgress
+import com.swiftfile.app.data.TrashItem
+import com.swiftfile.app.data.TrashManager
+import com.swiftfile.app.data.ViewMode
+import com.swiftfile.app.ui.components.ArchiveBrowserSheet
+import com.swiftfile.app.ui.components.CreateArchiveSheet
+import com.swiftfile.app.ui.components.HexViewerSheet
+import com.swiftfile.app.ui.components.ImageViewerDialog
+import com.swiftfile.app.ui.components.MiniMusicPlayerBar
+import com.swiftfile.app.ui.components.TextEditorSheet
 import com.swiftfile.app.ui.icons.SwiftIcons
 import com.swiftfile.app.ui.screens.SettingsScreen
 import com.swiftfile.app.ui.screens.StorageScreenV3
+import com.swiftfile.app.ui.screens.TrashScreen
+import com.swiftfile.app.ui.theme.DockItem
 import com.swiftfile.app.ui.theme.LiquidGlassBackdrop
+import com.swiftfile.app.ui.theme.LiquidGlassSlidingDock
 import com.swiftfile.app.ui.theme.LiquidGlassSurface
 import com.swiftfile.app.ui.theme.LocalSwiftPalette
 import com.swiftfile.app.ui.theme.SwiftFileTheme
@@ -207,7 +216,11 @@ class MainActivity : ComponentActivity() {
                 SwiftFileApp(
                     initialPath = rootPath,
                     settings = settings,
-                    onUpdateSettings = updateSettings
+                    onUpdateSettings = updateSettings,
+                    onSetKeepScreenOn = { keep ->
+                        if (keep) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
                 )
             }
         }
@@ -221,7 +234,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val ARCHIVE_EXTS = setOf("zip", "rar", "7z", "tar", "gz", "bz2")
 private val MIME_FALLBACKS = mapOf(
     "apk" to "application/vnd.android.package-archive",
     "md" to "text/markdown",
@@ -232,20 +244,18 @@ private val MIME_FALLBACKS = mapOf(
     "flac" to "audio/flac",
     "opus" to "audio/opus",
     "7z" to "application/x-7z-compressed",
-    "rar" to "application/vnd.rar"
+    "rar" to "application/vnd.rar",
+    "tar" to "application/x-tar",
+    "gz" to "application/gzip"
 )
 
 private fun hasStorageAccess(context: Context): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Environment.isExternalStorageManager()
     } else {
-        val read = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.READ_EXTERNAL_STORAGE
-        ) == PackageManager.PERMISSION_GRANTED
+        val read = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         val write = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
-            ContextCompat.checkSelfPermission(
-                context, Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         } else true
         read && write
     }
@@ -258,24 +268,23 @@ private suspend fun resolveUri(context: Context, path: String): Uri = withContex
     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(path))
 }
 
-private fun openFileWithSystem(context: Context, entry: FileEntry, onError: (String) -> Unit) {
+private fun openFileWithSystem(context: Context, file: File, ext: String, onError: (String) -> Unit) {
     kotlinx.coroutines.MainScope().launch {
         try {
-            val uri = resolveUri(context, entry.path)
+            val uri = resolveUri(context, file.absolutePath)
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeFor(entry.extension))
+                setDataAndType(uri, mimeFor(ext))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(intent, entry.name).apply {
+            context.startActivity(Intent.createChooser(intent, file.name).apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(chooser)
+            })
         } catch (_: ActivityNotFoundException) {
-            onError("No app can open ${entry.name}")
+            onError("No app can open ${file.name}")
         } catch (_: IllegalArgumentException) {
             onError("Cannot access this file location")
         } catch (_: SecurityException) {
-            onError("Permission denied to open file")
+            onError("Permission denied")
         }
     }
 }
@@ -290,7 +299,6 @@ private fun shareEntries(context: Context, paths: List<String>, onError: (String
         try {
             val uris = ArrayList<Uri>(files.size)
             for (f in files) uris.add(resolveUri(context, f.absolutePath))
-
             val intent = if (uris.size == 1) {
                 Intent(Intent.ACTION_SEND).apply {
                     type = mimeFor(files.first().extension.lowercase(Locale.ROOT))
@@ -317,26 +325,46 @@ private fun shareEntries(context: Context, paths: List<String>, onError: (String
     }
 }
 
+private fun formatSize(bytes: Long, settings: AppSettings): String {
+    if (bytes < 0L) return "Folder"
+    val base = settings.sizeFormat.base
+    if (bytes < base.toLong()) return "$bytes B"
+    val units = if (base == 1024.0) arrayOf("KiB", "MiB", "GiB", "TiB") else arrayOf("KB", "MB", "GB", "TB")
+    var v = bytes.toDouble()
+    var i = -1
+    while (v >= base && i < units.lastIndex) { v /= base; i++ }
+    return if (v >= 100.0) "${v.toLong()} ${units[i]}" else String.format(Locale.US, "%.1f %s", v, units[i])
+}
+
+private fun formatDate(ms: Long, pattern: String): String =
+    if (ms <= 0L) "" else SimpleDateFormat(pattern, Locale.US).format(Date(ms))
+
+private fun formatFullDate(ms: Long): String =
+    if (ms <= 0L) "Unknown" else SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(Date(ms))
+
+private fun matchesWildcard(name: String, query: String): Boolean {
+    if (!query.contains('*') && !query.contains('?')) return name.contains(query, ignoreCase = true)
+    val regex = Regex(
+        "^" + Regex.escape(query).replace("\\*", ".*").replace("\\?", ".") + "$",
+        RegexOption.IGNORE_CASE
+    )
+    return regex.containsMatchIn(name)
+}
+
 private data class FileVisual(val icon: ImageVector, val tint: Color, val bg: Color)
 
 private fun fileVisualFor(entry: FileEntry, p: SwiftPalette): FileVisual {
     return when {
-        entry.isDirectory -> FileVisual(SwiftIcons.FolderFilled, p.accent, p.accent.copy(alpha = 0.14f))
+        entry.isDirectory -> FileVisual(SwiftIcons.FolderFilled, p.folderTint, p.folderTint.copy(alpha = 0.14f))
         entry.extension in FileCategory.IMAGE_EXTS -> FileVisual(SwiftIcons.Image, p.green, p.green.copy(alpha = 0.14f))
         entry.extension in FileCategory.VIDEO_EXTS -> FileVisual(SwiftIcons.Video, p.purple, p.purple.copy(alpha = 0.14f))
         entry.extension in FileCategory.AUDIO_EXTS -> FileVisual(SwiftIcons.Audio, p.pink, p.pink.copy(alpha = 0.14f))
-        entry.extension in ARCHIVE_EXTS -> FileVisual(SwiftIcons.Archive, p.orange, p.orange.copy(alpha = 0.14f))
-        entry.extension == "apk" -> FileVisual(SwiftIcons.PackageApk, p.teal, p.teal.copy(alpha = 0.14f))
+        entry.extension in FileCategory.ARCHIVE_EXTS -> FileVisual(SwiftIcons.Archive, p.orange, p.orange.copy(alpha = 0.14f))
+        entry.extension in FileCategory.APK_BUNDLE_EXTS -> FileVisual(SwiftIcons.PackageApk, p.teal, p.teal.copy(alpha = 0.14f))
         entry.extension in FileCategory.DOC_EXTS -> FileVisual(SwiftIcons.Document, p.accent, p.accent.copy(alpha = 0.12f))
         else -> FileVisual(SwiftIcons.Document, p.gray, p.gray.copy(alpha = 0.14f))
     }
 }
-
-private fun formatShortDate(ms: Long): String =
-    if (ms <= 0L) "" else SimpleDateFormat("d MMM", Locale.US).format(Date(ms))
-
-private fun formatFullDate(ms: Long): String =
-    if (ms <= 0L) "Unknown" else SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(Date(ms))
 
 private fun displayName(entry: FileEntry, showExtensions: Boolean): String {
     if (entry.isDirectory || showExtensions) return entry.name
@@ -347,17 +375,16 @@ private fun displayName(entry: FileEntry, showExtensions: Boolean): String {
 private fun recentGroupLabel(ms: Long): String {
     val now = Calendar.getInstance()
     val target = Calendar.getInstance().apply { timeInMillis = ms }
-    val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
-    val dayDiff = if (sameYear) now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) else 999
+    val diff = if (now.get(Calendar.YEAR) == target.get(Calendar.YEAR)) now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) else 999
     return when {
-        dayDiff <= 0 -> "Today"
-        dayDiff == 1 -> "Yesterday"
-        dayDiff in 2..7 -> "This Week"
+        diff <= 0 -> "Today"
+        diff == 1 -> "Yesterday"
+        diff in 2..7 -> "This Week"
         else -> "Earlier"
     }
 }
 
-private data class QuickLocation(val label: String, val path: String, val icon: ImageVector, val color: Color, val pinned: Boolean = false)
+private data class QuickLocation(val label: String, val path: String, val icon: ImageVector, val color: Color)
 
 private val PillShape = RoundedCornerShape(50)
 
@@ -366,7 +393,8 @@ private val PillShape = RoundedCornerShape(50)
 fun SwiftFileApp(
     initialPath: String,
     settings: AppSettings,
-    onUpdateSettings: (AppSettings) -> Unit
+    onUpdateSettings: (AppSettings) -> Unit,
+    onSetKeepScreenOn: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -374,21 +402,21 @@ fun SwiftFileApp(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    val motionDuration = when (settings.motionFeel) {
-        MotionFeel.SNAPPY -> 180
-        MotionFeel.SMOOTH -> 280
-        MotionFeel.REDUCED -> 60
+    val motionDuration = when (palette.motionFeel) {
+        MotionFeel.SNAPPY -> 170
+        MotionFeel.SMOOTH -> 270
+        MotionFeel.REDUCED -> 55
     }
-    val offsetSpring = when (settings.motionFeel) {
+    val offsetSpring = when (palette.motionFeel) {
         MotionFeel.SNAPPY -> spring<IntOffset>(dampingRatio = 0.88f, stiffness = Spring.StiffnessHigh)
         MotionFeel.SMOOTH -> spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
         MotionFeel.REDUCED -> tween(50)
     }
 
     var hasAccess by remember { mutableStateOf(hasStorageAccess(context)) }
-    val legacyPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { hasAccess = hasStorageAccess(context) }
+    val legacyPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        hasAccess = hasStorageAccess(context)
+    }
 
     var resumedOnce by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -406,31 +434,18 @@ fun SwiftFileApp(
     }
 
     if (!hasAccess) {
-        StoragePermissionScreen(
-            glassIntensity = settings.glassIntensity,
-            onGrantClick = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    try {
-                        context.startActivity(
-                            Intent(
-                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                Uri.parse("package:${context.packageName}")
-                            )
-                        )
-                    } catch (_: Exception) {
-                        try {
-                            context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "Enable All Files Access in Settings", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                } else {
-                    legacyPermLauncher.launch(
-                        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    )
+        StoragePermissionScreen(settings.glassIntensity) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")))
+                } catch (_: Exception) {
+                    try { context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                    catch (_: Exception) { Toast.makeText(context, "Enable All Files Access in Settings", Toast.LENGTH_LONG).show() }
                 }
+            } else {
+                legacyPermLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
             }
-        )
+        }
         return
     }
 
@@ -440,11 +455,12 @@ fun SwiftFileApp(
     var sortOrder by rememberSaveable { mutableStateOf(SortOrder.NAME) }
     var sortAscending by rememberSaveable { mutableStateOf(true) }
     var selectedCategory by rememberSaveable { mutableStateOf(FileCategory.ALL) }
-    var isGridView by rememberSaveable { mutableStateOf(settings.defaultGridView) }
+    var viewMode by rememberSaveable { mutableStateOf(settings.defaultViewMode) }
 
     var entries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var recentFiles by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var trashItems by remember { mutableStateOf<List<TrashItem>>(emptyList()) }
     var storageBreakdown by remember { mutableStateOf(StorageBreakdown(scanning = true)) }
     var cacheBytes by remember { mutableIntStateOf(0) }
 
@@ -455,11 +471,25 @@ fun SwiftFileApp(
     var transfer by remember { mutableStateOf(TransferProgress()) }
     var transferJob by remember { mutableStateOf<Job?>(null) }
 
-    var isDirLoading by remember { mutableStateOf(true) }
-    var isSearchLoading by remember { mutableStateOf(false) }
-    var isRecentsLoading by remember { mutableStateOf(true) }
+    // Keep screen on during long transfers
+    LaunchedEffect(transfer.active, settings.keepScreenOn) {
+        onSetKeepScreenOn(transfer.active && settings.keepScreenOn)
+    }
 
-    // Sheets & Dialogs
+    // Built-in Mini Music Player state
+    var audioQueue by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    var audioIndex by remember { mutableIntStateOf(-1) }
+
+    // Built-in Viewers state
+    var imageViewerData by remember { mutableStateOf<Pair<List<FileEntry>, Int>?>(null) }
+    var textEditorEntry by remember { mutableStateOf<FileEntry?>(null) }
+    var hexViewerEntry by remember { mutableStateOf<FileEntry?>(null) }
+
+    // Archive Sheets
+    var showCreateArchive by remember { mutableStateOf(false) }
+    var archiveToBrowse by remember { mutableStateOf<FileEntry?>(null) }
+
+    // Other Sheets & Dialogs
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -467,23 +497,24 @@ fun SwiftFileApp(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var infoEntry by remember { mutableStateOf<FileEntry?>(null) }
     var infoMeta by remember { mutableStateOf(EntryMeta()) }
+    var infoApk by remember { mutableStateOf<ApkInfo?>(null) }
     var infoHash by remember { mutableStateOf<String?>(null) }
     var infoHashing by remember { mutableStateOf(false) }
-    var previewEntry by remember { mutableStateOf<FileEntry?>(null) }
-    var previewContent by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     // Smart Tools Sheets
     var showDuplicatesSheet by remember { mutableStateOf(false) }
     var dupGroups by remember { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
     var dupScanning by remember { mutableStateOf(false) }
-
     var showLargeFilesSheet by remember { mutableStateOf(false) }
     var largeFiles by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var largeScanning by remember { mutableStateOf(false) }
-
     var showEmptyFoldersSheet by remember { mutableStateOf(false) }
     var emptyFolders by remember { mutableStateOf<List<String>>(emptyList()) }
     var emptyScanning by remember { mutableStateOf(false) }
+
+    var isDirLoading by remember { mutableStateOf(true) }
+    var isSearchLoading by remember { mutableStateOf(false) }
+    var isRecentsLoading by remember { mutableStateOf(true) }
 
     val selectedSet = remember(selectedPaths) { selectedPaths.toSet() }
     val isAtRoot = currentPath == initialPath
@@ -501,9 +532,8 @@ fun SwiftFileApp(
             QuickLocation("Music", "$initialPath/Music", SwiftIcons.Audio, palette.pink),
             QuickLocation("Movies", "$initialPath/Movies", SwiftIcons.Video, palette.teal)
         ).filter { File(it.path).exists() }
-        val pinned = settings.pinnedFolders
-            .filter { File(it).isDirectory }
-            .map { path -> QuickLocation(File(path).name.ifEmpty { "Folder" }, path, SwiftIcons.StarFilled, palette.orange, pinned = true) }
+        val pinned = settings.pinnedFolders.filter { File(it).isDirectory }
+            .map { QuickLocation(File(it).name.ifEmpty { "Folder" }, it, SwiftIcons.StarFilled, palette.orange) }
         (pinned + defaults).distinctBy { it.path }
     }
 
@@ -513,10 +543,10 @@ fun SwiftFileApp(
             if (currentPath.startsWith(initialPath) && currentPath != initialPath) {
                 val rel = currentPath.removePrefix(initialPath).trimStart(File.separatorChar)
                 var acc = initialPath
-                for (segment in rel.split(File.separatorChar)) {
-                    if (segment.isEmpty()) continue
-                    acc = "$acc${File.separator}$segment"
-                    add(segment to acc)
+                for (seg in rel.split(File.separatorChar)) {
+                    if (seg.isEmpty()) continue
+                    acc = "$acc${File.separator}$seg"
+                    add(seg to acc)
                 }
             }
         }
@@ -526,25 +556,73 @@ fun SwiftFileApp(
         if (settings.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
+    val visibleEntries = remember(entries, searchResults, searchQuery, selectedCategory, sortOrder, sortAscending, settings.foldersFirst) {
+        val raw = if (searchQuery.isBlank()) entries
+        else {
+            val q = searchQuery.trim()
+            if (q.contains('*') || q.contains('?')) entries.filter { matchesWildcard(it.name, q) }
+            else searchResults
+        }
+        val filtered = if (selectedCategory == FileCategory.ALL) raw else raw.filter { selectedCategory.matches(it) }
+        if (sortOrder == SortOrder.TYPE) {
+            val cmp = Comparator<FileEntry> { a, b ->
+                val c = a.extension.compareTo(b.extension, ignoreCase = true)
+                val r = if (c != 0) c else a.name.compareTo(b.name, ignoreCase = true)
+                if (sortAscending) r else -r
+            }
+            filtered.sortedWith(if (settings.foldersFirst) compareBy<FileEntry> { !it.isDirectory }.then(cmp) else cmp)
+        } else filtered
+    }
+
     val openEntry: (FileEntry) -> Unit = { entry ->
-        if (entry.isDirectory) {
-            currentPath = entry.path
-            searchQuery = ""
-            selectedCategory = FileCategory.ALL
-        } else if (entry.extension in AdvancedTools.TEXT_PREVIEW_EXTS && entry.sizeBytes in 1..(2L * 1024L * 1024L)) {
-            previewEntry = entry
-        } else {
-            openFileWithSystem(context, entry) { msg ->
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        when {
+            entry.isDirectory -> {
+                currentPath = entry.path
+                searchQuery = ""
+                selectedCategory = FileCategory.ALL
+            }
+            entry.extension in FileCategory.AUDIO_EXTS -> {
+                val list = visibleEntries.filter { !it.isDirectory && it.extension in FileCategory.AUDIO_EXTS }
+                val idx = list.indexOfFirst { it.path == entry.path }
+                audioQueue = if (idx >= 0) list else listOf(entry)
+                audioIndex = if (idx >= 0) idx else 0
+            }
+            entry.extension in FileCategory.IMAGE_EXTS -> {
+                val imgs = visibleEntries.filter { !it.isDirectory && it.extension in FileCategory.IMAGE_EXTS }
+                val idx = imgs.indexOfFirst { it.path == entry.path }
+                imageViewerData = (if (idx >= 0) imgs else listOf(entry)) to idx.coerceAtLeast(0)
+            }
+            ArchiveEngine.isKnownArchiveFormat(entry.extension) -> {
+                archiveToBrowse = entry
+            }
+            entry.extension in AdvancedTools.TEXT_PREVIEW_EXTS && entry.sizeBytes in 0..(2L * 1024L * 1024L) -> {
+                textEditorEntry = entry
+            }
+            else -> {
+                openFileWithSystem(context, File(entry.path), entry.extension) { msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
 
-    val performDelete: (List<String>) -> Unit = { targets ->
+    val performDelete: (List<String>, Boolean) -> Unit = { targets, forcePermanent ->
         scope.launch {
             var failed = 0
-            targets.forEach { if (!FastTransferEngine.deleteEntry(File(it))) failed++ }
-            if (failed > 0) Toast.makeText(context, "$failed item(s) could not be deleted", Toast.LENGTH_SHORT).show()
+            for (p in targets) {
+                val ok = if (settings.useTrash && !forcePermanent) {
+                    TrashManager.moveToTrash(initialPath, p) != null
+                } else {
+                    FastTransferEngine.deleteEntry(File(p))
+                }
+                if (!ok) failed++
+            }
+            val msg = when {
+                failed > 0 -> "$failed item(s) failed"
+                settings.useTrash && !forcePermanent -> "Moved ${targets.size} item(s) to Trash"
+                else -> "Deleted ${targets.size} item(s)"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             refreshTick++
         }
     }
@@ -552,13 +630,8 @@ fun SwiftFileApp(
     LaunchedEffect(currentPath, sortOrder, sortAscending, settings.showHidden, settings.foldersFirst, refreshTick) {
         isDirLoading = true
         try {
-            entries = FastTransferEngine.listDirectory(
-                directoryPath = currentPath,
-                sortOrder = sortOrder,
-                showHidden = settings.showHidden,
-                ascending = sortAscending,
-                foldersFirst = settings.foldersFirst
-            )
+            val engineSort = if (sortOrder == SortOrder.TYPE) SortOrder.NAME else sortOrder
+            entries = FastTransferEngine.listDirectory(currentPath, engineSort, settings.showHidden, sortAscending, settings.foldersFirst)
         } finally {
             isDirLoading = false
         }
@@ -569,41 +642,33 @@ fun SwiftFileApp(
             .debounce(110)
             .distinctUntilChanged()
             .collectLatest { q ->
-                if (q.isEmpty()) {
+                if (q.isEmpty() || q.contains('*') || q.contains('?')) {
                     searchResults = emptyList()
                     isSearchLoading = false
                 } else {
                     isSearchLoading = true
                     try {
                         val root = if (settings.globalSearch) initialPath else currentPath
-                        FastTransferEngine.fastSearch(root, q, settings.showHidden).collect { batch ->
-                            searchResults = batch
-                        }
-                    } finally {
-                        isSearchLoading = false
-                    }
+                        FastTransferEngine.fastSearch(root, q, settings.showHidden).collect { searchResults = it }
+                    } finally { isSearchLoading = false }
                 }
             }
     }
 
-    LaunchedEffect(activeTab, refreshTick) {
+    LaunchedEffect(activeTab, refreshTick, settings.trashRetention) {
         when (activeTab) {
             AppTab.RECENTS -> {
                 isRecentsLoading = true
-                try {
-                    recentFiles = FastTransferEngine.listRecentFiles(initialPath, limit = 80)
-                } finally {
-                    isRecentsLoading = false
-                }
+                try { recentFiles = FastTransferEngine.listRecentFiles(initialPath, limit = 80) }
+                finally { isRecentsLoading = false }
+            }
+            AppTab.TRASH -> {
+                trashItems = TrashManager.listTrash(initialPath, settings.trashRetention.days)
             }
             AppTab.STORAGE -> {
-                FastTransferEngine.scanStorageBreakdown(initialPath).collect { bd ->
-                    storageBreakdown = bd
-                }
+                FastTransferEngine.scanStorageBreakdown(initialPath).collect { storageBreakdown = it }
             }
-            AppTab.SETTINGS -> {
-                cacheBytes = ThumbnailCache.cacheSizeBytes()
-            }
+            AppTab.SETTINGS -> cacheBytes = ThumbnailCache.cacheSizeBytes()
             AppTab.BROWSE -> Unit
         }
     }
@@ -611,31 +676,32 @@ fun SwiftFileApp(
     LaunchedEffect(infoEntry) {
         infoHash = null
         infoHashing = false
-        infoEntry?.let { infoMeta = FastTransferEngine.readEntryMeta(it.path) }
-    }
-
-    LaunchedEffect(previewEntry) {
-        previewContent = null
-        previewEntry?.let { previewContent = AdvancedTools.readTextPreview(it.path) }
-    }
-
-    val visibleEntries = remember(entries, searchResults, searchQuery, selectedCategory) {
-        val base = if (searchQuery.isBlank()) entries else searchResults
-        if (selectedCategory == FileCategory.ALL) base else base.filter { selectedCategory.matches(it) }
+        infoApk = null
+        infoEntry?.let { e ->
+            infoMeta = FastTransferEngine.readEntryMeta(e.path)
+            if (e.extension == "apk") infoApk = ThumbnailCache.readApkInfo(context, e.path)
+        }
     }
 
     val toggleSelect: (String) -> Unit = { path ->
-        selectedPaths = if (path in selectedSet) ArrayList(selectedPaths.filter { it != path })
-        else ArrayList(selectedPaths + path)
+        selectedPaths = if (path in selectedSet) ArrayList(selectedPaths.filter { it != path }) else ArrayList(selectedPaths + path)
+    }
+
+    val dockItems = remember(palette) {
+        listOf(
+            DockItem(AppTab.RECENTS, "Recents", SwiftIcons.Clock),
+            DockItem(AppTab.BROWSE, "Browse", SwiftIcons.FolderOutline, SwiftIcons.FolderFilled),
+            DockItem(AppTab.TRASH, "Trash", SwiftIcons.Trash),
+            DockItem(AppTab.STORAGE, "Storage", SwiftIcons.Storage),
+            DockItem(AppTab.SETTINGS, "Settings", SwiftIcons.Settings)
+        )
     }
 
     BackHandler(enabled = selectedPaths.isNotEmpty() || (activeTab == AppTab.BROWSE && !isAtRoot && parentPath != null) || activeTab != AppTab.BROWSE) {
         when {
             selectedPaths.isNotEmpty() -> selectedPaths = ArrayList()
             activeTab == AppTab.BROWSE && !isAtRoot && parentPath != null -> {
-                currentPath = parentPath
-                selectedCategory = FileCategory.ALL
-                searchQuery = ""
+                currentPath = parentPath; selectedCategory = FileCategory.ALL; searchQuery = ""
             }
             activeTab != AppTab.BROWSE -> activeTab = AppTab.BROWSE
         }
@@ -647,7 +713,7 @@ fun SwiftFileApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .widthIn(max = 880.dp)
+                    .widthIn(max = 920.dp)
                     .align(Alignment.TopCenter)
             ) {
                 // Live Liquid Glass Transfer Banner
@@ -660,86 +726,64 @@ fun SwiftFileApp(
                         shape = RoundedCornerShape(palette.cardRadius),
                         intensity = settings.glassIntensity,
                         elevation = 4.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = if (transfer.isMove) SwiftIcons.Move else SwiftIcons.Copy,
-                                    contentDescription = null,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(if (transfer.isMove) SwiftIcons.Move else SwiftIcons.Copy, null, tint = palette.accent, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "${if (transfer.isMove) "Moving" else "Copying"} ${transfer.fileName} (${transfer.filesDone}/${transfer.totalFiles})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = palette.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    "${if (transfer.isMove) "Moving" else "Copying"} ${transfer.fileName} (${transfer.filesDone}/${transfer.totalFiles})",
+                                    style = MaterialTheme.typography.labelLarge, color = palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                                 )
                                 if (transfer.bytesPerSecond > 0L) {
-                                    Text(
-                                        text = "${FastTransferEngine.formatBytes(transfer.bytesPerSecond)}/s",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = palette.accentText
-                                    )
+                                    Text("${formatSize(transfer.bytesPerSecond, settings)}/s", style = MaterialTheme.typography.labelMedium, color = palette.accentText)
                                     Spacer(Modifier.width(10.dp))
                                 }
                                 Text(
-                                    text = "Stop",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = palette.red,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            transferJob?.cancel()
-                                            transfer = TransferProgress()
-                                            refreshTick++
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    "Stop", style = MaterialTheme.typography.labelLarge, color = palette.red,
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                                        transferJob?.cancel(); transfer = TransferProgress(); refreshTick++
+                                    }.padding(horizontal = 6.dp, vertical = 4.dp)
                                 )
                             }
                             Spacer(Modifier.height(8.dp))
-                            LinearProgressIndicator(
-                                progress = { transfer.fraction },
-                                color = palette.accent,
-                                trackColor = palette.bgPill,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(PillShape)
-                            )
+                            LinearProgressIndicator(progress = { transfer.fraction }, color = palette.accent, trackColor = palette.bgPill, modifier = Modifier.fillMaxWidth().height(5.dp).clip(PillShape))
                         }
                     }
                 }
 
-                // Directional, spring-driven smooth section transitions
+                // Ultra-smooth directional section transitions
                 AnimatedContent(
                     targetState = activeTab,
                     transitionSpec = {
                         val forward = targetState.ordinal >= initialState.ordinal
-                        if (settings.motionFeel == MotionFeel.REDUCED) {
-                            fadeIn(tween(80)) togetherWith fadeOut(tween(60))
+                        if (palette.motionFeel == MotionFeel.REDUCED) {
+                            fadeIn(tween(60)) togetherWith fadeOut(tween(50))
                         } else {
-                            val enterSlide = slideInHorizontally(animationSpec = offsetSpring) { w ->
-                                if (forward) w / 6 else -w / 6
-                            }
-                            val exitSlide = slideOutHorizontally(animationSpec = offsetSpring) { w ->
-                                if (forward) -w / 8 else w / 8
-                            }
-                            (enterSlide + fadeIn(tween(motionDuration)) + scaleIn(initialScale = 0.985f, animationSpec = tween(motionDuration))) togetherWith
-                                (exitSlide + fadeOut(tween((motionDuration * 0.7f).toInt())) + scaleOut(targetScale = 0.985f, animationSpec = tween(motionDuration)))
+                            (slideInHorizontally(offsetSpring) { if (forward) it / 5 else -it / 5 } +
+                                fadeIn(tween(motionDuration)) +
+                                scaleIn(initialScale = 0.98f, animationSpec = tween(motionDuration))) togetherWith
+                                (slideOutHorizontally(offsetSpring) { if (forward) -it / 7 else it / 7 } +
+                                    fadeOut(tween((motionDuration * 0.65f).toInt())) +
+                                    scaleOut(targetScale = 0.98f, animationSpec = tween(motionDuration)))
                         }
                     },
-                    label = "sectionTransition",
+                    label = "tabTransition",
                     modifier = Modifier.weight(1f)
                 ) { tab ->
                     when (tab) {
-                        AppTab.BROWSE -> BrowseScreenV3(
+                        AppTab.RECENTS -> RecentsScreenV4(
+                            files = recentFiles,
+                            isLoading = isRecentsLoading,
+                            selectedSet = selectedSet,
+                            settings = settings,
+                            onRefresh = { refreshTick++ },
+                            onEntryClick = { if (selectedSet.isNotEmpty()) toggleSelect(it.path) else openEntry(it) },
+                            onEntryLongClick = { hapticTick(); toggleSelect(it.path) }
+                        )
+
+                        AppTab.BROWSE -> BrowseScreenV4(
                             folderTitle = folderTitle,
                             isAtRoot = isAtRoot,
                             breadcrumbs = breadcrumbs,
@@ -751,52 +795,54 @@ fun SwiftFileApp(
                             quickLocations = quickLocations,
                             entries = visibleEntries,
                             selectedSet = selectedSet,
-                            isGridView = isGridView,
+                            viewMode = viewMode,
                             isLoading = isDirLoading || isSearchLoading,
-                            hasFloatingBar = selectedPaths.isNotEmpty() || clipboardPaths.isNotEmpty(),
+                            hasBottomOverlay = selectedPaths.isNotEmpty() || clipboardPaths.isNotEmpty() || audioIndex >= 0,
                             settings = settings,
                             onNavigateUp = {
-                                if (parentPath != null) {
-                                    currentPath = parentPath
-                                    selectedCategory = FileCategory.ALL
-                                    searchQuery = ""
-                                }
+                                if (parentPath != null) { currentPath = parentPath; selectedCategory = FileCategory.ALL; searchQuery = "" }
                             },
                             onNavigateTo = { path ->
-                                currentPath = path
-                                selectedCategory = FileCategory.ALL
-                                searchQuery = ""
-                                selectedPaths = ArrayList()
+                                currentPath = path; selectedCategory = FileCategory.ALL; searchQuery = ""; selectedPaths = ArrayList()
                             },
-                            onToggleGrid = { isGridView = !isGridView },
+                            onCycleView = {
+                                viewMode = ViewMode.entries[(viewMode.ordinal + 1) % ViewMode.entries.size]
+                            },
                             onNewFolder = { showNewFolderDialog = true },
                             onOpenOptions = { showOptionsSheet = true },
                             onCancelSelection = { selectedPaths = ArrayList() },
+                            onInvertSelection = {
+                                selectedPaths = ArrayList(visibleEntries.map { it.path }.filter { it !in selectedSet })
+                            },
                             onSelectAll = {
-                                selectedPaths = if (selectedPaths.size == visibleEntries.size) ArrayList()
-                                else ArrayList(visibleEntries.map { it.path })
+                                selectedPaths = if (selectedPaths.size == visibleEntries.size) ArrayList() else ArrayList(visibleEntries.map { it.path })
                             },
-                            onEntryClick = { entry ->
-                                if (selectedSet.isNotEmpty()) toggleSelect(entry.path) else openEntry(entry)
-                            },
-                            onEntryLongClick = { entry ->
-                                hapticTick()
-                                toggleSelect(entry.path)
-                            }
+                            onEntryClick = { if (selectedSet.isNotEmpty()) toggleSelect(it.path) else openEntry(it) },
+                            onEntryLongClick = { hapticTick(); toggleSelect(it.path) }
                         )
 
-                        AppTab.RECENTS -> RecentsScreenV3(
-                            files = recentFiles,
-                            isLoading = isRecentsLoading,
-                            selectedSet = selectedSet,
+                        AppTab.TRASH -> TrashScreen(
+                            items = trashItems,
                             settings = settings,
-                            onRefresh = { refreshTick++ },
-                            onEntryClick = { entry ->
-                                if (selectedSet.isNotEmpty()) toggleSelect(entry.path) else openEntry(entry)
+                            onRestore = { item ->
+                                scope.launch {
+                                    val ok = TrashManager.restore(initialPath, item)
+                                    Toast.makeText(context, if (ok) "Restored ${item.originalName}" else "Restore failed", Toast.LENGTH_SHORT).show()
+                                    refreshTick++
+                                }
                             },
-                            onEntryLongClick = { entry ->
-                                hapticTick()
-                                toggleSelect(entry.path)
+                            onDeleteForever = { item ->
+                                scope.launch {
+                                    TrashManager.deleteForever(initialPath, item)
+                                    refreshTick++
+                                }
+                            },
+                            onEmptyAll = {
+                                scope.launch {
+                                    val n = TrashManager.emptyTrash(initialPath)
+                                    Toast.makeText(context, "Permanently deleted $n item(s)", Toast.LENGTH_SHORT).show()
+                                    refreshTick++
+                                }
                             }
                         )
 
@@ -805,34 +851,19 @@ fun SwiftFileApp(
                             settings = settings,
                             onRefresh = { refreshTick++ },
                             onOpenCategory = { cat ->
-                                currentPath = initialPath
-                                selectedCategory = cat
-                                searchQuery = ""
-                                activeTab = AppTab.BROWSE
+                                currentPath = initialPath; selectedCategory = cat; searchQuery = ""; activeTab = AppTab.BROWSE
                             },
                             onOpenDuplicates = {
-                                showDuplicatesSheet = true
-                                dupScanning = true
-                                scope.launch {
-                                    try { dupGroups = AdvancedTools.findDuplicates(initialPath) }
-                                    finally { dupScanning = false }
-                                }
+                                showDuplicatesSheet = true; dupScanning = true
+                                scope.launch { try { dupGroups = AdvancedTools.findDuplicates(initialPath) } finally { dupScanning = false } }
                             },
                             onOpenLargeFiles = {
-                                showLargeFilesSheet = true
-                                largeScanning = true
-                                scope.launch {
-                                    try { largeFiles = AdvancedTools.findLargeFiles(initialPath) }
-                                    finally { largeScanning = false }
-                                }
+                                showLargeFilesSheet = true; largeScanning = true
+                                scope.launch { try { largeFiles = AdvancedTools.findLargeFiles(initialPath) } finally { largeScanning = false } }
                             },
                             onSweepEmptyFolders = {
-                                showEmptyFoldersSheet = true
-                                emptyScanning = true
-                                scope.launch {
-                                    try { emptyFolders = AdvancedTools.findEmptyFolders(initialPath) }
-                                    finally { emptyScanning = false }
-                                }
+                                showEmptyFoldersSheet = true; emptyScanning = true
+                                scope.launch { try { emptyFolders = AdvancedTools.findEmptyFolders(initialPath) } finally { emptyScanning = false } }
                             }
                         )
 
@@ -841,19 +872,21 @@ fun SwiftFileApp(
                             cacheBytes = cacheBytes,
                             onUpdate = onUpdateSettings,
                             onClearCache = {
-                                ThumbnailCache.clear()
-                                cacheBytes = 0
+                                ThumbnailCache.clear(); cacheBytes = 0
                                 Toast.makeText(context, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
                             },
                             onResetAppearance = {
                                 onUpdateSettings(
                                     AppSettings(
                                         defaultTab = settings.defaultTab,
-                                        defaultGridView = settings.defaultGridView,
+                                        defaultViewMode = settings.defaultViewMode,
                                         showHidden = settings.showHidden,
                                         foldersFirst = settings.foldersFirst,
                                         confirmDelete = settings.confirmDelete,
+                                        useTrash = settings.useTrash,
+                                        trashRetention = settings.trashRetention,
                                         globalSearch = settings.globalSearch,
+                                        keepScreenOn = settings.keepScreenOn,
                                         transferBuffer = settings.transferBuffer,
                                         pinnedFolders = settings.pinnedFolders
                                     )
@@ -865,74 +898,64 @@ fun SwiftFileApp(
                 }
             }
 
-            // Floating Liquid Glass Functional Layer (Selection/Clipboard Pill + 4-Tab Bar)
+            // Floating Functional Layer: Mini Music Player + Contextual Pill + Sliding Liquid Glass Dock
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                MiniMusicPlayerBar(
+                    queue = audioQueue,
+                    currentIndex = audioIndex,
+                    intensity = settings.glassIntensity,
+                    onSelectIndex = { audioIndex = it },
+                    onClose = { audioIndex = -1; audioQueue = emptyList() },
+                    modifier = Modifier.widthIn(max = 520.dp)
+                )
+
                 val showSelectionBar = selectedPaths.isNotEmpty()
                 val showClipboardBar = !showSelectionBar && clipboardPaths.isNotEmpty() && !transfer.active
 
                 AnimatedVisibility(
                     visible = showSelectionBar || showClipboardBar,
                     enter = slideInVertically(offsetSpring) { it / 2 } + fadeIn(tween(180)),
-                    exit = slideOutVertically(offsetSpring) { it / 2 } + fadeOut(tween(140))
+                    exit = slideOutVertically(offsetSpring) { it / 2 } + fadeOut(tween(130))
                 ) {
-                    LiquidGlassSurface(
-                        shape = PillShape,
-                        intensity = settings.glassIntensity,
-                        elevation = 12.dp
-                    ) {
+                    LiquidGlassSurface(shape = PillShape, intensity = settings.glassIntensity, elevation = 14.dp) {
                         if (showSelectionBar) {
                             Row(
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 ActionPillItem(SwiftIcons.Copy, "Copy", palette.label) {
-                                    clipboardPaths = ArrayList(selectedPaths)
-                                    clipboardMode = ClipboardMode.COPY
-                                    selectedPaths = ArrayList()
+                                    clipboardPaths = ArrayList(selectedPaths); clipboardMode = ClipboardMode.COPY; selectedPaths = ArrayList()
                                 }
                                 ActionPillItem(SwiftIcons.Move, "Move", palette.label) {
-                                    clipboardPaths = ArrayList(selectedPaths)
-                                    clipboardMode = ClipboardMode.MOVE
-                                    selectedPaths = ArrayList()
+                                    clipboardPaths = ArrayList(selectedPaths); clipboardMode = ClipboardMode.MOVE; selectedPaths = ArrayList()
                                 }
+                                ActionPillItem(SwiftIcons.Archive, "Zip", palette.orange) { showCreateArchive = true }
                                 ActionPillItem(SwiftIcons.Share, "Share", palette.label) {
-                                    shareEntries(context, selectedPaths.toList()) { msg ->
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                    }
+                                    shareEntries(context, selectedPaths.toList()) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
                                 }
                                 if (selectedPaths.size == 1) {
                                     val single = visibleEntries.firstOrNull { it.path == selectedPaths.first() }
                                         ?: recentFiles.firstOrNull { it.path == selectedPaths.first() }
-                                    ActionPillItem(SwiftIcons.Info, "Info", palette.label) {
-                                        if (single != null) infoEntry = single
-                                    }
-                                    ActionPillItem(SwiftIcons.Edit, "Rename", palette.label) {
-                                        showRenameDialog = true
+                                    ActionPillItem(SwiftIcons.Info, "Info", palette.label) { if (single != null) infoEntry = single }
+                                    ActionPillItem(SwiftIcons.Edit, "Rename", palette.label) { showRenameDialog = true }
+                                    if (single != null && !single.isDirectory) {
+                                        ActionPillItem(SwiftIcons.CodeHexFallback, "HEX", palette.teal) { hexViewerEntry = single }
                                     }
                                 } else {
-                                    ActionPillItem(SwiftIcons.Edit, "Batch", palette.label) {
-                                        showBatchRenameSheet = true
-                                    }
+                                    ActionPillItem(SwiftIcons.Edit, "Batch", palette.label) { showBatchRenameSheet = true }
                                 }
                                 ActionPillItem(SwiftIcons.Trash, "Delete", palette.red) {
-                                    if (settings.confirmDelete) {
-                                        showDeleteConfirm = true
-                                    } else {
-                                        val toDelete = selectedPaths.toList()
-                                        selectedPaths = ArrayList()
-                                        performDelete(toDelete)
-                                    }
+                                    if (settings.confirmDelete) showDeleteConfirm = true
+                                    else { val t = selectedPaths.toList(); selectedPaths = ArrayList(); performDelete(t, false) }
                                 }
                             }
                         } else if (showClipboardBar) {
@@ -941,11 +964,7 @@ fun SwiftFileApp(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "${clipboardPaths.size} ${if (clipboardMode == ClipboardMode.MOVE) "to move" else "copied"}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = palette.label
-                                )
+                                Text("${clipboardPaths.size} ${if (clipboardMode == ClipboardMode.MOVE) "to move" else "copied"}", style = MaterialTheme.typography.labelLarge, color = palette.label)
                                 Button(
                                     onClick = {
                                         if (transfer.active) return@Button
@@ -958,187 +977,141 @@ fun SwiftFileApp(
                                             var lastErr: String? = null
                                             try {
                                                 FastTransferEngine.transferBatch(items, currentPath, isMove).collect { p ->
-                                                    transfer = p
-                                                    lastFailed = p.failedCount
-                                                    lastErr = p.lastError
+                                                    transfer = p; lastFailed = p.failedCount; lastErr = p.lastError
                                                 }
-                                                val msg = if (lastFailed > 0) (lastErr ?: "$lastFailed item(s) failed")
+                                                val msg = if (lastFailed > 0) (lastErr ?: "$lastFailed failed")
                                                 else if (isMove) "Moved successfully" else "Copied successfully"
                                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                             } catch (_: Exception) {
-                                                // Cancelled
-                                            } finally {
-                                                transfer = TransferProgress()
-                                                refreshTick++
-                                            }
+                                            } finally { transfer = TransferProgress(); refreshTick++ }
                                         }
                                     },
                                     shape = PillShape,
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                     modifier = Modifier.height(34.dp)
                                 ) {
-                                    Icon(SwiftIcons.Paste, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(SwiftIcons.Paste, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Paste", style = MaterialTheme.typography.labelMedium)
                                 }
-                                IconButton(onClick = { clipboardPaths = ArrayList() }, modifier = Modifier.size(32.dp)) {
-                                    Icon(SwiftIcons.Close, contentDescription = "Clear", tint = palette.labelSecondary, modifier = Modifier.size(18.dp))
+                                IconButton(onClick = { clipboardPaths = ArrayList() }, modifier = Modifier.size(30.dp)) {
+                                    Icon(SwiftIcons.Close, "Clear", tint = palette.labelSecondary, modifier = Modifier.size(17.dp))
                                 }
                             }
                         }
                     }
                 }
 
-                // Liquid Glass 4-Tab Pill Bar
-                LiquidGlassSurface(
-                    shape = PillShape,
+                // Apple-style Sliding Liquid Glass Dock
+                LiquidGlassSlidingDock(
+                    items = dockItems,
+                    selectedValue = activeTab,
                     intensity = settings.glassIntensity,
-                    elevation = 14.dp,
-                    modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        AppTab.entries.forEach { tab ->
-                            val isSelected = tab == activeTab
-                            val icon = when (tab) {
-                                AppTab.RECENTS -> SwiftIcons.Clock
-                                AppTab.BROWSE -> if (isSelected) SwiftIcons.FolderFilled else SwiftIcons.FolderOutline
-                                AppTab.STORAGE -> SwiftIcons.Storage
-                                AppTab.SETTINGS -> SwiftIcons.Settings
-                            }
-                            val fg by animateColorAsState(
-                                targetValue = if (isSelected) palette.accent else palette.labelSecondary,
-                                animationSpec = tween(180),
-                                label = "tabFg"
-                            )
-                            val bg by animateColorAsState(
-                                targetValue = if (isSelected) palette.tabActiveBg else Color.Transparent,
-                                animationSpec = tween(180),
-                                label = "tabBg"
-                            )
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(PillShape)
-                                    .background(bg)
-                                    .semantics {
-                                        this.selected = isSelected
-                                        contentDescription = tab.label
-                                    }
-                                    .clickable(role = Role.Tab) {
-                                        hapticTick()
-                                        activeTab = tab
-                                        selectedPaths = ArrayList()
-                                    }
-                                    .padding(vertical = 7.dp)
-                            ) {
-                                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = fg,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
+                    onSelect = { tab -> activeTab = tab; selectedPaths = ArrayList() },
+                    onTick = hapticTick,
+                    modifier = Modifier.widthIn(max = 520.dp)
+                )
             }
         }
     }
 
+    // Built-in Viewers
+    imageViewerData?.let { (imgs, idx) ->
+        ImageViewerDialog(images = imgs, startIndex = idx, onDismiss = { imageViewerData = null })
+    }
+    textEditorEntry?.let { entry ->
+        TextEditorSheet(entry = entry, intensity = settings.glassIntensity, onDismiss = { textEditorEntry = null }) { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show(); refreshTick++
+        }
+    }
+    hexViewerEntry?.let { entry ->
+        HexViewerSheet(entry = entry, intensity = settings.glassIntensity, onDismiss = { hexViewerEntry = null })
+    }
+
+    // Archive Sheets
+    if (showCreateArchive && selectedPaths.isNotEmpty()) {
+        CreateArchiveSheet(
+            sourcePaths = selectedPaths.toList(),
+            outputDir = currentPath,
+            intensity = settings.glassIntensity,
+            onDismiss = { showCreateArchive = false }
+        ) { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            selectedPaths = ArrayList()
+            refreshTick++
+        }
+    }
+    archiveToBrowse?.let { arc ->
+        ArchiveBrowserSheet(
+            archive = arc,
+            currentDir = currentPath,
+            cacheDir = context.cacheDir,
+            intensity = settings.glassIntensity,
+            onDismiss = { archiveToBrowse = null },
+            onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+            onExtracted = { refreshTick++ },
+            onOpenExtractedFile = { f ->
+                openFileWithSystem(context, f, f.extension.lowercase(Locale.ROOT)) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+            }
+        )
+    }
+
     // View Options Bottom Sheet
     if (showOptionsSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showOptionsSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = palette.bgGrouped
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+        ModalBottomSheet(onDismissRequest = { showOptionsSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bgGrouped) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("View Options", style = MaterialTheme.typography.headlineSmall, color = palette.label)
                 LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
                     Row(modifier = Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SheetSegment("List", SwiftIcons.ListView, !isGridView, Modifier.weight(1f)) { isGridView = false }
-                        SheetSegment("Grid", SwiftIcons.GridView, isGridView, Modifier.weight(1f)) { isGridView = true }
+                        ViewMode.entries.forEach { vm ->
+                            val act = vm == viewMode
+                            Box(
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (act) palette.accent else Color.Transparent).clickable { viewMode = vm }.padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(vm.label, style = MaterialTheme.typography.labelSmall, color = if (act) Color.White else palette.label) }
+                        }
                     }
                 }
                 Text("SORT BY", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary, modifier = Modifier.padding(start = 12.dp))
                 LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
                     Column {
                         SortOrder.entries.forEachIndexed { idx, order ->
-                            val isCurrent = sortOrder == order
+                            val isCur = sortOrder == order
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (isCurrent) sortAscending = !sortAscending
-                                        else { sortOrder = order; sortAscending = (order == SortOrder.NAME) }
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    if (isCur) sortAscending = !sortAscending else { sortOrder = order; sortAscending = (order == SortOrder.NAME) }
+                                }.padding(horizontal = 16.dp, vertical = 13.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(order.label, style = MaterialTheme.typography.bodyLarge, color = palette.label, modifier = Modifier.weight(1f))
-                                if (isCurrent) {
-                                    Text(if (sortAscending) "Asc ↑" else "Desc ↓", style = MaterialTheme.typography.labelLarge, color = palette.accentText)
-                                }
+                                if (isCur) Text(if (sortAscending) "Asc ↑" else "Desc ↓", style = MaterialTheme.typography.labelLarge, color = palette.accentText)
                             }
-                            if (idx < SortOrder.entries.lastIndex) {
-                                HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 16.dp))
-                            }
+                            if (idx < SortOrder.entries.lastIndex) HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 16.dp))
                         }
                     }
                 }
                 LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onUpdateSettings(settings.copy(showHidden = !settings.showHidden)) }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Show hidden files", style = MaterialTheme.typography.bodyLarge, color = palette.label, modifier = Modifier.weight(1f))
-                            Switch(
-                                checked = settings.showHidden,
-                                onCheckedChange = { onUpdateSettings(settings.copy(showHidden = it)) },
-                                colors = SwitchDefaults.colors(checkedTrackColor = palette.accent)
-                            )
-                        }
-                        HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { refreshTick++; showOptionsSheet = false }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(SwiftIcons.Refresh, contentDescription = null, tint = palette.accent, modifier = Modifier.size(19.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Text("Refresh folder", style = MaterialTheme.typography.bodyLarge, color = palette.accentText)
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onUpdateSettings(settings.copy(showHidden = !settings.showHidden)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Show hidden files", style = MaterialTheme.typography.bodyLarge, color = palette.label, modifier = Modifier.weight(1f))
+                        Switch(checked = settings.showHidden, onCheckedChange = { onUpdateSettings(settings.copy(showHidden = it)) }, colors = SwitchDefaults.colors(checkedTrackColor = palette.accent))
                     }
                 }
             }
         }
     }
 
-    // File Info + SHA-256 Checksum + Pin Favorite Sheet
+    // File Info Sheet (with APK Details, SHA-256 Checksum & Pin Favorite)
     infoEntry?.let { entry ->
         val isPinned = entry.path in settings.pinnedFolders
-        ModalBottomSheet(
-            onDismissRequest = { infoEntry = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = palette.bgGrouped
-        ) {
-            FileInfoSheetContentV3(
+        ModalBottomSheet(onDismissRequest = { infoEntry = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bgGrouped) {
+            FileInfoSheetContentV4(
                 entry = entry,
                 meta = infoMeta,
+                apkInfo = infoApk,
                 settings = settings,
                 isPinned = isPinned,
                 sha256 = infoHash,
@@ -1149,13 +1122,7 @@ fun SwiftFileApp(
                     Toast.makeText(context, if (isPinned) "Removed from Favorites" else "Pinned to Favorites", Toast.LENGTH_SHORT).show()
                 },
                 onComputeHash = {
-                    if (!infoHashing) {
-                        infoHashing = true
-                        scope.launch {
-                            infoHash = AdvancedTools.computeSha256(entry.path)
-                            infoHashing = false
-                        }
-                    }
+                    if (!infoHashing) { infoHashing = true; scope.launch { infoHash = AdvancedTools.computeSha256(entry.path); infoHashing = false } }
                 },
                 onCopyText = { label, text ->
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1164,162 +1131,61 @@ fun SwiftFileApp(
                 },
                 onOpen = {
                     infoEntry = null
-                    if (entry.isDirectory) { currentPath = entry.path; activeTab = AppTab.BROWSE }
-                    else openFileWithSystem(context, entry) { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+                    openEntry(entry)
                 },
                 onShare = {
                     infoEntry = null
-                    shareEntries(context, listOf(entry.path)) { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+                    shareEntries(context, listOf(entry.path)) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
                 },
-                onRename = {
+                onHex = {
                     infoEntry = null
-                    selectedPaths = arrayListOf(entry.path)
-                    showRenameDialog = true
+                    hexViewerEntry = entry
                 },
-                onDelete = {
-                    infoEntry = null
-                    selectedPaths = arrayListOf(entry.path)
-                    showDeleteConfirm = true
-                }
+                onRename = { infoEntry = null; selectedPaths = arrayListOf(entry.path); showRenameDialog = true },
+                onDelete = { infoEntry = null; selectedPaths = arrayListOf(entry.path); showDeleteConfirm = true }
             )
         }
     }
 
-    // Safe In-App Text/Code Quick Look Viewer
-    previewEntry?.let { entry ->
-        ModalBottomSheet(
-            onDismissRequest = { previewEntry = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = palette.bgGrouped
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(entry.name, style = MaterialTheme.typography.titleMedium, color = palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Quick Look · ${FastTransferEngine.formatBytes(entry.sizeBytes)}", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary)
-                    }
-                    TextButton(onClick = {
-                        previewContent?.first?.let { text ->
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText(entry.name, text))
-                            Toast.makeText(context, "Text copied", Toast.LENGTH_SHORT).show()
-                        }
-                    }) { Text("Copy", color = palette.accentText) }
-                    TextButton(onClick = {
-                        previewEntry = null
-                        openFileWithSystem(context, entry) { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
-                    }) { Text("Open", color = palette.accentText) }
-                }
-                LiquidGlassSurface(
-                    shape = RoundedCornerShape(palette.cardRadius),
-                    intensity = settings.glassIntensity,
-                    modifier = Modifier.fillMaxWidth().height(340.dp)
-                ) {
-                    val loaded = previewContent
-                    if (loaded == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(26.dp))
-                        }
-                    } else {
-                        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
-                            Text(
-                                text = loaded.first,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                color = palette.label
-                            )
-                            if (loaded.second) {
-                                Spacer(Modifier.height(10.dp))
-                                Text("Preview truncated to first 64 KB for low RAM.", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary)
-                            }
-                        }
-                    }
-                }
+    if (showBatchRenameSheet && selectedPaths.size >= 2) {
+        BatchRenameSheet(selectedPaths.toList(), settings.glassIntensity, { showBatchRenameSheet = false }) { mode, a1, a2 ->
+            val targets = selectedPaths.toList(); showBatchRenameSheet = false; selectedPaths = ArrayList()
+            scope.launch {
+                val (ok, fail) = AdvancedTools.batchRename(targets, mode, a1, a2)
+                Toast.makeText(context, "Renamed $ok file(s)" + if (fail > 0) " ($fail failed)" else "", Toast.LENGTH_SHORT).show()
+                refreshTick++
             }
         }
     }
 
-    // Batch Rename Sheet (Live Preview)
-    if (showBatchRenameSheet && selectedPaths.size >= 2) {
-        BatchRenameSheet(
-            paths = selectedPaths.toList(),
-            glassIntensity = settings.glassIntensity,
-            onDismiss = { showBatchRenameSheet = false },
-            onApply = { mode, arg1, arg2 ->
-                val targets = selectedPaths.toList()
-                showBatchRenameSheet = false
-                selectedPaths = ArrayList()
-                scope.launch {
-                    val (ok, fail) = AdvancedTools.batchRename(targets, mode, arg1, arg2)
-                    Toast.makeText(context, "Renamed $ok file(s)" + if (fail > 0) " ($fail failed)" else "", Toast.LENGTH_SHORT).show()
-                    refreshTick++
-                }
-            }
-        )
-    }
-
-    // Duplicate Finder Sheet
+    // Smart Tools Sheets
     if (showDuplicatesSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showDuplicatesSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = palette.bgGrouped
-        ) {
+        ModalBottomSheet(onDismissRequest = { showDuplicatesSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bgGrouped) {
             val totalReclaim = remember(dupGroups) { dupGroups.sumOf { it.reclaimableBytes } }
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Duplicate Finder", style = MaterialTheme.typography.headlineSmall, color = palette.label)
-                        Text(
-                            if (dupScanning) "Running 3-stage SHA-256 scan…"
-                            else "${dupGroups.size} group(s) · ${FastTransferEngine.formatBytes(totalReclaim)} reclaimable",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.labelSecondary
-                        )
+                        Text(if (dupScanning) "Scanning SHA-256…" else "${dupGroups.size} groups · ${formatSize(totalReclaim, settings)} reclaimable", style = MaterialTheme.typography.labelMedium, color = palette.labelSecondary)
                     }
                     if (!dupScanning && dupGroups.isNotEmpty()) {
-                        Button(
-                            onClick = {
-                                val copies = dupGroups.flatMap { it.files.drop(1).map { f -> f.path } }
-                                showDuplicatesSheet = false
-                                performDelete(copies)
-                                Toast.makeText(context, "Cleaned ${copies.size} duplicate(s)", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.redFill),
-                            shape = PillShape,
-                            modifier = Modifier.height(34.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                        ) { Text("Clean Copies", style = MaterialTheme.typography.labelSmall) }
+                        Button(onClick = {
+                            val copies = dupGroups.flatMap { it.files.drop(1).map { f -> f.path } }
+                            showDuplicatesSheet = false; performDelete(copies, false)
+                        }, colors = ButtonDefaults.buttonColors(containerColor = palette.redFill), shape = PillShape, modifier = Modifier.height(34.dp)) {
+                            Text("Clean Copies", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
-                if (dupScanning) {
-                    LinearProgressIndicator(color = palette.accent, modifier = Modifier.fillMaxWidth().clip(PillShape))
-                } else if (dupGroups.isEmpty()) {
-                    Text("No duplicate files found. Your storage is spotless!", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary, modifier = Modifier.padding(vertical = 24.dp))
-                } else {
-                    LazyColumn(modifier = Modifier.height(320.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        lazyItems(dupGroups, key = { it.hashPrefix + it.sizeBytes }) { grp ->
-                            LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        "${grp.files.size} copies · ${FastTransferEngine.formatBytes(grp.sizeBytes)} each (#${grp.hashPrefix})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = palette.accentText
-                                    )
-                                    grp.files.forEachIndexed { idx, f ->
-                                        Text(
-                                            text = (if (idx == 0) "Keep: " else "Copy: ") + f.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (idx == 0) palette.green else palette.label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                if (dupScanning) LinearProgressIndicator(color = palette.accent, modifier = Modifier.fillMaxWidth())
+                else if (dupGroups.isEmpty()) Text("No duplicates found!", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary)
+                else LazyColumn(modifier = Modifier.height(300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    lazyItems(dupGroups, key = { it.hashPrefix + it.sizeBytes }) { g ->
+                        LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("${g.files.size} copies · ${formatSize(g.sizeBytes, settings)} (#${g.hashPrefix})", style = MaterialTheme.typography.labelMedium, color = palette.accentText)
+                                g.files.forEachIndexed { idx, f ->
+                                    Text((if (idx == 0) "Keep: " else "Copy: ") + f.name, style = MaterialTheme.typography.bodyMedium, color = if (idx == 0) palette.green else palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -1329,38 +1195,22 @@ fun SwiftFileApp(
         }
     }
 
-    // Large File Cleaner Sheet
     if (showLargeFilesSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showLargeFilesSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = palette.bgGrouped
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+        ModalBottomSheet(onDismissRequest = { showLargeFilesSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bgGrouped) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Large Files (10 MB+)", style = MaterialTheme.typography.headlineSmall, color = palette.label)
-                if (largeScanning) {
-                    LinearProgressIndicator(color = palette.accent, modifier = Modifier.fillMaxWidth().clip(PillShape))
-                } else if (largeFiles.isEmpty()) {
-                    Text("No files larger than 10 MB found.", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary, modifier = Modifier.padding(vertical = 24.dp))
-                } else {
-                    LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        lazyItems(largeFiles, key = { it.path }) { f ->
-                            LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { openEntry(f) }.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(f.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(FastTransferEngine.formatBytes(f.sizeBytes), style = MaterialTheme.typography.labelSmall, color = palette.orange)
-                                    }
-                                    IconButton(onClick = {
-                                        performDelete(listOf(f.path))
-                                        largeFiles = largeFiles.filter { it.path != f.path }
-                                    }) { Icon(SwiftIcons.Trash, contentDescription = "Delete", tint = palette.red, modifier = Modifier.size(19.dp)) }
+                if (largeScanning) LinearProgressIndicator(color = palette.accent, modifier = Modifier.fillMaxWidth())
+                else if (largeFiles.isEmpty()) Text("No large files found.", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary)
+                else LazyColumn(modifier = Modifier.height(320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    lazyItems(largeFiles, key = { it.path }) { f ->
+                        LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
+                            Row(modifier = Modifier.fillMaxWidth().clickable { openEntry(f) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(f.name, style = MaterialTheme.typography.bodyMedium, color = palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(formatSize(f.sizeBytes, settings), style = MaterialTheme.typography.labelSmall, color = palette.orange)
+                                }
+                                IconButton(onClick = { performDelete(listOf(f.path), false); largeFiles = largeFiles.filter { it.path != f.path } }) {
+                                    Icon(SwiftIcons.Trash, "Delete", tint = palette.red, modifier = Modifier.size(19.dp))
                                 }
                             }
                         }
@@ -1370,43 +1220,25 @@ fun SwiftFileApp(
         }
     }
 
-    // Empty Folder Sweeper Sheet
     if (showEmptyFoldersSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showEmptyFoldersSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = palette.bgGrouped
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+        ModalBottomSheet(onDismissRequest = { showEmptyFoldersSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bgGrouped) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Empty Folders", style = MaterialTheme.typography.headlineSmall, color = palette.label, modifier = Modifier.weight(1f))
                     if (!emptyScanning && emptyFolders.isNotEmpty()) {
-                        Button(
-                            onClick = {
-                                val toRemove = emptyFolders
-                                showEmptyFoldersSheet = false
-                                performDelete(toRemove)
-                                Toast.makeText(context, "Removed ${toRemove.size} empty folder(s)", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.redFill),
-                            shape = PillShape,
-                            modifier = Modifier.height(34.dp)
-                        ) { Text("Sweep All (${emptyFolders.size})", style = MaterialTheme.typography.labelSmall) }
+                        Button(onClick = {
+                            val r = emptyFolders; showEmptyFoldersSheet = false; performDelete(r, true)
+                        }, colors = ButtonDefaults.buttonColors(containerColor = palette.redFill), shape = PillShape, modifier = Modifier.height(34.dp)) {
+                            Text("Sweep All (${emptyFolders.size})", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
-                if (emptyScanning) {
-                    LinearProgressIndicator(color = palette.accent, modifier = Modifier.fillMaxWidth().clip(PillShape))
-                } else if (emptyFolders.isEmpty()) {
-                    Text("No empty folders found.", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary, modifier = Modifier.padding(vertical = 24.dp))
-                } else {
-                    LazyColumn(modifier = Modifier.height(300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        lazyItems(emptyFolders, key = { it }) { path ->
-                            LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
-                                Text(path, style = MaterialTheme.typography.labelMedium, color = palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(12.dp))
-                            }
+                if (emptyScanning) LinearProgressIndicator(color = palette.accent, modifier = Modifier.fillMaxWidth())
+                else if (emptyFolders.isEmpty()) Text("No empty folders found.", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary)
+                else LazyColumn(modifier = Modifier.height(280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    lazyItems(emptyFolders, key = { it }) { p ->
+                        LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
+                            Text(p, style = MaterialTheme.typography.labelMedium, color = palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(12.dp))
                         }
                     }
                 }
@@ -1433,34 +1265,33 @@ fun SwiftFileApp(
             scope.launch {
                 val ok = FastTransferEngine.renameEntry(targetPath, newName)
                 if (!ok) Toast.makeText(context, "Could not rename item", Toast.LENGTH_SHORT).show()
-                selectedPaths = ArrayList()
-                refreshTick++
+                selectedPaths = ArrayList(); refreshTick++
             }
         }
     }
 
     if (showDeleteConfirm && selectedPaths.isNotEmpty()) {
-        val singleName = if (selectedPaths.size == 1) File(selectedPaths.first()).name else null
+        val label = if (settings.useTrash) "Move to Trash" else "Delete"
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             containerColor = palette.bgElevated,
-            title = { Text(if (singleName != null) "Delete \"$singleName\"?" else "Delete ${selectedPaths.size} items?", color = palette.label) },
-            text = { Text("This action cannot be undone.", color = palette.labelSecondary) },
+            title = { Text("$label (${selectedPaths.size})?", color = palette.label) },
+            text = { Text(if (settings.useTrash) "Items can be restored from Trash for ${settings.trashRetention.days} days." else "This cannot be undone.", color = palette.labelSecondary) },
             confirmButton = {
                 TextButton(onClick = {
-                    val toDelete = selectedPaths.toList()
-                    showDeleteConfirm = false
-                    selectedPaths = ArrayList()
-                    performDelete(toDelete)
-                }) { Text("Delete", color = palette.red, fontWeight = FontWeight.SemiBold) }
+                    val toDelete = selectedPaths.toList(); showDeleteConfirm = false; selectedPaths = ArrayList(); performDelete(toDelete, false)
+                }) { Text(label, color = palette.red, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel", color = palette.accentText) } }
         )
     }
 }
 
+private val SwiftIcons.CodeHexFallback: ImageVector
+    get() = SwiftIcons.Layers
+
 @Composable
-private fun BrowseScreenV3(
+private fun BrowseScreenV4(
     folderTitle: String,
     isAtRoot: Boolean,
     breadcrumbs: List<Pair<String, String>>,
@@ -1472,16 +1303,17 @@ private fun BrowseScreenV3(
     quickLocations: List<QuickLocation>,
     entries: List<FileEntry>,
     selectedSet: Set<String>,
-    isGridView: Boolean,
+    viewMode: ViewMode,
     isLoading: Boolean,
-    hasFloatingBar: Boolean,
+    hasBottomOverlay: Boolean,
     settings: AppSettings,
     onNavigateUp: () -> Unit,
     onNavigateTo: (String) -> Unit,
-    onToggleGrid: () -> Unit,
+    onCycleView: () -> Unit,
     onNewFolder: () -> Unit,
     onOpenOptions: () -> Unit,
     onCancelSelection: () -> Unit,
+    onInvertSelection: () -> Unit,
     onSelectAll: () -> Unit,
     onEntryClick: (FileEntry) -> Unit,
     onEntryLongClick: (FileEntry) -> Unit
@@ -1490,7 +1322,7 @@ private fun BrowseScreenV3(
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val crumbScroll = rememberScrollState()
-    val bottomClearance = if (hasFloatingBar) 172.dp else 108.dp
+    val bottomPad = if (hasBottomOverlay) 196.dp else 112.dp
 
     LaunchedEffect(breadcrumbs.size) { crumbScroll.animateScrollTo(crumbScroll.maxValue) }
 
@@ -1501,11 +1333,11 @@ private fun BrowseScreenV3(
         ) {
             if (!isAtRoot && selectedSet.isEmpty()) {
                 IconButton(onClick = onNavigateUp, modifier = Modifier.size(40.dp)) {
-                    Icon(SwiftIcons.ChevronLeft, contentDescription = "Back", tint = palette.accent)
+                    Icon(SwiftIcons.ChevronLeft, "Back", tint = palette.accent)
                 }
             }
             Text(
-                text = if (selectedSet.isEmpty()) folderTitle else "${selectedSet.size} selected",
+                if (selectedSet.isEmpty()) folderTitle else "${selectedSet.size} selected",
                 style = MaterialTheme.typography.displaySmall,
                 color = palette.label,
                 maxLines = 1,
@@ -1513,65 +1345,43 @@ private fun BrowseScreenV3(
                 modifier = Modifier.weight(1f).padding(start = if (!isAtRoot && selectedSet.isEmpty()) 0.dp else 4.dp)
             )
             if (selectedSet.isNotEmpty()) {
-                TextButton(onClick = onSelectAll) {
-                    Text(if (selectedSet.size == entries.size && entries.isNotEmpty()) "None" else "All", color = palette.accentText)
-                }
+                TextButton(onClick = onInvertSelection) { Text("Invert", color = palette.accentText) }
+                TextButton(onClick = onSelectAll) { Text(if (selectedSet.size == entries.size && entries.isNotEmpty()) "None" else "All", color = palette.accentText) }
                 TextButton(onClick = onCancelSelection) { Text("Done", color = palette.accentText, fontWeight = FontWeight.SemiBold) }
             } else {
-                IconButton(onClick = onNewFolder) { Icon(SwiftIcons.PlusFolder, contentDescription = "New folder", tint = palette.accent, modifier = Modifier.size(22.dp)) }
-                IconButton(onClick = onToggleGrid) { Icon(if (isGridView) SwiftIcons.ListView else SwiftIcons.GridView, contentDescription = "Toggle view", tint = palette.accent, modifier = Modifier.size(21.dp)) }
-                IconButton(onClick = onOpenOptions) { Icon(SwiftIcons.MoreHoriz, contentDescription = "Options", tint = palette.accent, modifier = Modifier.size(23.dp)) }
+                IconButton(onClick = onNewFolder) { Icon(SwiftIcons.PlusFolder, "New folder", tint = palette.accent, modifier = Modifier.size(22.dp)) }
+                IconButton(onClick = onCycleView) { Icon(if (viewMode == ViewMode.GRID || viewMode == ViewMode.GALLERY) SwiftIcons.ListView else SwiftIcons.GridView, "View", tint = palette.accent, modifier = Modifier.size(21.dp)) }
+                IconButton(onClick = onOpenOptions) { Icon(SwiftIcons.MoreHoriz, "Options", tint = palette.accent, modifier = Modifier.size(23.dp)) }
             }
         }
 
         AnimatedVisibility(visible = !isAtRoot) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(crumbScroll).padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(crumbScroll).padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 breadcrumbs.forEachIndexed { idx, (label, path) ->
-                    val current = path == currentPath
+                    val cur = path == currentPath
                     Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (current) palette.label else palette.accentText,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !current) { onNavigateTo(path) }.padding(horizontal = 4.dp, vertical = 6.dp)
+                        label, style = MaterialTheme.typography.labelMedium, fontWeight = if (cur) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (cur) palette.label else palette.accentText,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !cur) { onNavigateTo(path) }.padding(horizontal = 4.dp, vertical = 6.dp)
                     )
-                    if (idx < breadcrumbs.lastIndex) {
-                        Icon(SwiftIcons.ChevronRight, contentDescription = null, tint = palette.labelTertiary, modifier = Modifier.size(14.dp))
-                    }
+                    if (idx < breadcrumbs.lastIndex) Icon(SwiftIcons.ChevronRight, null, tint = palette.labelTertiary, modifier = Modifier.size(14.dp))
                 }
             }
         }
 
-        AppleSearchBarV3(
+        AppleSearchBarV4(
             query = searchQuery,
             onQueryChange = onSearchChange,
-            placeholder = if (settings.globalSearch) "Search entire device" else "Search in $folderTitle",
+            placeholder = if (settings.globalSearch) "Search all (* wildcard supported)" else "Search $folderTitle (*.pdf, *)",
             intensity = settings.glassIntensity,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FileCategory.entries.forEach { cat ->
                 val active = cat == selectedCategory
-                LiquidGlassSurface(
-                    shape = PillShape,
-                    intensity = settings.glassIntensity,
-                    accentTint = if (active) palette.accent else null,
-                    modifier = Modifier.clickable(role = Role.Tab) { onCategorySelect(cat) }
-                ) {
-                    Text(
-                        cat.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (active) palette.accentText else palette.label,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                    )
+                LiquidGlassSurface(shape = PillShape, intensity = settings.glassIntensity, accentTint = if (active) palette.accent else null, modifier = Modifier.clickable(role = Role.Tab) { onCategorySelect(cat) }) {
+                    Text(cat.label, style = MaterialTheme.typography.labelMedium, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = if (active) palette.accentText else palette.label, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
                 }
             }
         }
@@ -1581,80 +1391,58 @@ private fun BrowseScreenV3(
         }
 
         AnimatedContent(
-            targetState = isGridView,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-            label = "gridListTransition",
+            targetState = viewMode,
+            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(140)) },
+            label = "viewMode",
             modifier = Modifier.weight(1f)
-        ) { grid ->
+        ) { vm ->
             if (!isLoading && entries.isEmpty()) {
-                EmptyStateViewV3(
-                    icon = if (searchQuery.isNotBlank()) SwiftIcons.Search else SwiftIcons.FolderOutline,
-                    title = if (searchQuery.isNotBlank()) "No Results" else if (selectedCategory != FileCategory.ALL) "No ${selectedCategory.label}" else "Empty Folder",
-                    subtitle = if (searchQuery.isNotBlank()) "Try another name or switch search scope in Settings." else "Tap + to create a folder or paste items here."
-                )
-            } else if (grid) {
+                EmptyStateViewV4(SwiftIcons.FolderOutline, if (searchQuery.isNotBlank()) "No Results" else "Empty Folder", if (searchQuery.isNotBlank()) "Try another pattern (e.g. *.jpg)." else "Tap + to create a folder or paste items here.")
+            } else if (vm == ViewMode.GRID || vm == ViewMode.GALLERY) {
+                val minTile = if (vm == ViewMode.GALLERY) 152.dp else 102.dp
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Adaptive(minSize = 104.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
+                    columns = GridCells.Adaptive(minSize = minTile),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (isAtRoot && searchQuery.isBlank() && selectedCategory == FileCategory.ALL && quickLocations.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "ql_grid") {
-                            QuickLocationsGridV3(quickLocations, settings.glassIntensity, onNavigateTo)
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "ql_g") {
+                            QuickLocationsGridV4(quickLocations, settings.glassIntensity, onNavigateTo)
                         }
                     }
                     gridItems(entries, key = { it.path }, contentType = { if (it.isDirectory) 0 else 1 }) { entry ->
-                        FileGridTileV3(
-                            entry = entry,
-                            settings = settings,
-                            selected = entry.path in selectedSet,
-                            selectionMode = selectedSet.isNotEmpty(),
-                            modifier = Modifier.animateItem(),
-                            onClick = { onEntryClick(entry) },
-                            onLongClick = { onEntryLongClick(entry) }
-                        )
+                        FileGridTileV4(entry, settings, entry.path in selectedSet, selectedSet.isNotEmpty(), Modifier.animateItem(), { onEntryClick(entry) }, { onEntryLongClick(entry) })
                     }
                 }
             } else {
+                val compact = vm == ViewMode.COMPACT
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomClearance),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad),
                     verticalArrangement = if (settings.cardStyle == CardStyle.ELEVATED) Arrangement.spacedBy(8.dp) else Arrangement.spacedBy(0.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (isAtRoot && searchQuery.isBlank() && selectedCategory == FileCategory.ALL && quickLocations.isNotEmpty()) {
-                        item(key = "ql_list", contentType = 99) {
-                            QuickLocationsGridV3(quickLocations, settings.glassIntensity, onNavigateTo)
-                            Spacer(Modifier.height(16.dp))
+                        item(key = "ql_l", contentType = 99) {
+                            QuickLocationsGridV4(quickLocations, settings.glassIntensity, onNavigateTo)
+                            Spacer(Modifier.height(14.dp))
                             Text("ALL FILES", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
                         }
                     }
                     itemsIndexed(entries, key = { _, it -> it.path }, contentType = { _, it -> if (it.isDirectory) 0 else 1 }) { idx, entry ->
-                        val isFirst = idx == 0
-                        val isLast = idx == entries.lastIndex
                         val r = palette.cardRadius
                         val shape = when {
                             settings.cardStyle == CardStyle.ELEVATED -> RoundedCornerShape(r)
                             settings.cardStyle == CardStyle.MINIMAL -> RoundedCornerShape(0.dp)
-                            isFirst && isLast -> RoundedCornerShape(r)
-                            isFirst -> RoundedCornerShape(topStart = r, topEnd = r)
-                            isLast -> RoundedCornerShape(bottomStart = r, bottomEnd = r)
+                            idx == 0 && idx == entries.lastIndex -> RoundedCornerShape(r)
+                            idx == 0 -> RoundedCornerShape(topStart = r, topEnd = r)
+                            idx == entries.lastIndex -> RoundedCornerShape(bottomStart = r, bottomEnd = r)
                             else -> RoundedCornerShape(0.dp)
                         }
-                        FileListRowV3(
-                            entry = entry,
-                            settings = settings,
-                            shape = shape,
-                            showDivider = settings.cardStyle != CardStyle.ELEVATED && !isLast,
-                            selected = entry.path in selectedSet,
-                            selectionMode = selectedSet.isNotEmpty(),
-                            modifier = Modifier.animateItem(),
-                            onClick = { onEntryClick(entry) },
-                            onLongClick = { onEntryLongClick(entry) }
-                        )
+                        FileListRowV4(entry, settings, shape, settings.showDividers && settings.cardStyle != CardStyle.ELEVATED && idx < entries.lastIndex, compact, entry.path in selectedSet, selectedSet.isNotEmpty(), Modifier.animateItem(), { onEntryClick(entry) }, { onEntryLongClick(entry) })
                     }
                 }
             }
@@ -1663,11 +1451,7 @@ private fun BrowseScreenV3(
 }
 
 @Composable
-private fun QuickLocationsGridV3(
-    locations: List<QuickLocation>,
-    intensity: GlassIntensity,
-    onSelect: (String) -> Unit
-) {
+private fun QuickLocationsGridV4(locations: List<QuickLocation>, intensity: GlassIntensity, onSelect: (String) -> Unit) {
     val palette = LocalSwiftPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("FAVORITES", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary, modifier = Modifier.padding(start = 12.dp))
@@ -1680,17 +1464,13 @@ private fun QuickLocationsGridV3(
                     LiquidGlassSurface(
                         shape = RoundedCornerShape(palette.cardRadius),
                         intensity = intensity,
-                        elevation = 1.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .clickable(interactionSource = interaction, indication = null) { onSelect(loc.path) }
+                        elevation = 2.dp,
+                        modifier = Modifier.weight(1f).graphicsLayer { scaleX = scale; scaleY = scale }.clickable(interactionSource = interaction, indication = null) { onSelect(loc.path) }
                     ) {
                         Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(palette.iconRadius)).background(loc.color.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) { Icon(loc.icon, contentDescription = null, tint = loc.color, modifier = Modifier.size(18.dp)) }
+                            Box(modifier = Modifier.size(34.dp).clip(RoundedCornerShape(palette.iconRadius)).background(loc.color.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                                Icon(loc.icon, null, tint = loc.color, modifier = Modifier.size(18.dp))
+                            }
                             Spacer(Modifier.width(10.dp))
                             Text(loc.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -1703,7 +1483,7 @@ private fun QuickLocationsGridV3(
 }
 
 @Composable
-private fun RecentsScreenV3(
+private fun RecentsScreenV4(
     files: List<FileEntry>,
     isLoading: Boolean,
     selectedSet: Set<String>,
@@ -1714,46 +1494,27 @@ private fun RecentsScreenV3(
 ) {
     val palette = LocalSwiftPalette.current
     val grouped = remember(files) { files.groupBy { recentGroupLabel(it.lastModifiedMs) } }
-
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Recents", style = MaterialTheme.typography.displaySmall, color = palette.label, modifier = Modifier.weight(1f))
-            IconButton(onClick = onRefresh) { Icon(SwiftIcons.Refresh, contentDescription = "Refresh", tint = palette.accent, modifier = Modifier.size(21.dp)) }
+            IconButton(onClick = onRefresh) { Icon(SwiftIcons.Refresh, "Refresh", tint = palette.accent, modifier = Modifier.size(21.dp)) }
         }
         if (isLoading && files.isEmpty()) LinearProgressIndicator(color = palette.accent, modifier = Modifier.fillMaxWidth().height(2.dp))
-        if (!isLoading && files.isEmpty()) {
-            EmptyStateViewV3(SwiftIcons.Clock, "No Recent Files", "Recently saved photos, downloads, and documents appear here.")
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                grouped.forEach { (header, groupItems) ->
-                    item(key = "rh_$header", contentType = 99) {
-                        Text(header.uppercase(Locale.US), style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp))
+        if (!isLoading && files.isEmpty()) EmptyStateViewV4(SwiftIcons.Clock, "No Recent Files", "Recently saved photos, downloads, and audio appear here.")
+        else LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 140.dp), modifier = Modifier.fillMaxSize()) {
+            grouped.forEach { (header, groupItems) ->
+                item(key = "rh_$header", contentType = 99) {
+                    Text(header.uppercase(Locale.US), style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary, modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp))
+                }
+                itemsIndexed(groupItems, key = { _, it -> "r_${it.path}" }, contentType = { _, _ -> 1 }) { idx, entry ->
+                    val r = palette.cardRadius
+                    val shape = when {
+                        idx == 0 && idx == groupItems.lastIndex -> RoundedCornerShape(r)
+                        idx == 0 -> RoundedCornerShape(topStart = r, topEnd = r)
+                        idx == groupItems.lastIndex -> RoundedCornerShape(bottomStart = r, bottomEnd = r)
+                        else -> RoundedCornerShape(0.dp)
                     }
-                    itemsIndexed(groupItems, key = { _, it -> "r_${it.path}" }, contentType = { _, _ -> 1 }) { idx, entry ->
-                        val r = palette.cardRadius
-                        val shape = when {
-                            idx == 0 && idx == groupItems.lastIndex -> RoundedCornerShape(r)
-                            idx == 0 -> RoundedCornerShape(topStart = r, topEnd = r)
-                            idx == groupItems.lastIndex -> RoundedCornerShape(bottomStart = r, bottomEnd = r)
-                            else -> RoundedCornerShape(0.dp)
-                        }
-                        FileListRowV3(
-                            entry = entry,
-                            settings = settings,
-                            shape = shape,
-                            showDivider = idx < groupItems.lastIndex,
-                            selected = entry.path in selectedSet,
-                            selectionMode = selectedSet.isNotEmpty(),
-                            onClick = { onEntryClick(entry) },
-                            onLongClick = { onEntryLongClick(entry) }
-                        )
-                    }
+                    FileListRowV4(entry, settings, shape, settings.showDividers && idx < groupItems.lastIndex, false, entry.path in selectedSet, selectedSet.isNotEmpty(), Modifier, { onEntryClick(entry) }, { onEntryLongClick(entry) })
                 }
             }
         }
@@ -1762,11 +1523,12 @@ private fun RecentsScreenV3(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileListRowV3(
+private fun FileListRowV4(
     entry: FileEntry,
     settings: AppSettings,
     shape: RoundedCornerShape,
     showDivider: Boolean,
+    compact: Boolean,
     selected: Boolean,
     selectionMode: Boolean,
     modifier: Modifier = Modifier,
@@ -1776,76 +1538,49 @@ private fun FileListRowV3(
     val palette = LocalSwiftPalette.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && settings.motionFeel != MotionFeel.REDUCED) 0.982f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "rowScale"
-    )
+    val scale by animateFloatAsState(if (pressed && palette.motionFeel != MotionFeel.REDUCED) 0.982f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "rowScale")
     val visual = remember(entry.isDirectory, entry.extension, palette) { fileVisualFor(entry, palette) }
-
     val rowBg = when {
         selected -> palette.accent.copy(alpha = 0.14f)
         settings.cardStyle == CardStyle.MINIMAL -> Color.Transparent
-        else -> palette.bgCard.copy(alpha = if (palette.isDark) settings.glassIntensity.darkAlpha else settings.glassIntensity.lightAlpha)
+        else -> palette.bgCard.copy(alpha = if (palette.isEink) 1f else if (palette.isDark) settings.glassIntensity.darkAlpha else settings.glassIntensity.lightAlpha)
     }
+    val vPad = if (compact) 6.dp else palette.rowVerticalPadDp.dp
+    val iconSz = if (compact) 32.dp else palette.rowIconSizeDp.dp
 
     Surface(
-        shape = shape,
-        color = rowBg,
-        shadowElevation = if (settings.cardStyle == CardStyle.ELEVATED) 2.dp else 0.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+        shape = shape, color = rowBg, shadowElevation = if (settings.cardStyle == CardStyle.ELEVATED) 2.dp else 0.dp,
+        modifier = modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
     ) {
         Column {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = palette.rowVerticalPadDp.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FileThumbnailOrIconV3(entry, visual, palette.rowIconSizeDp.dp, palette.iconRadius, settings.showThumbnails)
-                Spacer(Modifier.width(13.dp))
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = vPad), verticalAlignment = Alignment.CenterVertically) {
+                FileThumbOrIconV4(entry, visual, iconSz, palette.iconRadius, settings.showThumbnails)
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = displayName(entry, settings.showExtensions),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (settings.showMetadata) {
+                    Text(displayName(entry, settings.showExtensions), style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!compact && settings.showMetadata) {
                         Spacer(Modifier.height(2.dp))
-                        val metaText = remember(entry.sizeBytes, entry.lastModifiedMs, entry.isDirectory) {
-                            val date = formatShortDate(entry.lastModifiedMs)
-                            if (entry.isDirectory) date.ifEmpty { "Folder" }
-                            else "${FastTransferEngine.formatBytes(entry.sizeBytes)}  ·  $date"
-                        }
+                        val date = formatDate(entry.lastModifiedMs, settings.dateFormat.pattern)
+                        val metaText = if (entry.isDirectory) date.ifEmpty { "Folder" } else "${formatSize(entry.sizeBytes, settings)}  ·  $date"
                         Text(metaText, style = MaterialTheme.typography.labelMedium, color = palette.labelSecondary, maxLines = 1)
                     }
                 }
                 Spacer(Modifier.width(8.dp))
                 if (selectionMode) {
-                    Icon(
-                        if (selected) SwiftIcons.CheckCircle else SwiftIcons.CircleOutline,
-                        contentDescription = null,
-                        tint = if (selected) palette.accent else palette.labelTertiary,
-                        modifier = Modifier.size(23.dp)
-                    )
+                    Icon(if (selected) SwiftIcons.CheckCircle else SwiftIcons.CircleOutline, null, tint = if (selected) palette.accent else palette.labelTertiary, modifier = Modifier.size(22.dp))
                 } else if (entry.isDirectory) {
-                    Icon(SwiftIcons.ChevronRight, contentDescription = null, tint = palette.labelTertiary, modifier = Modifier.size(16.dp))
+                    Icon(SwiftIcons.ChevronRight, null, tint = palette.labelTertiary, modifier = Modifier.size(16.dp))
                 }
             }
-            if (showDivider) {
-                HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = (palette.rowIconSizeDp + 27).dp))
-            }
+            if (showDivider) HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = iconSz + 26.dp))
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileGridTileV3(
+private fun FileGridTileV4(
     entry: FileEntry,
     settings: AppSettings,
     selected: Boolean,
@@ -1857,122 +1592,68 @@ private fun FileGridTileV3(
     val palette = LocalSwiftPalette.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && settings.motionFeel != MotionFeel.REDUCED) 0.96f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "tileScale"
-    )
+    val scale by animateFloatAsState(if (pressed && palette.motionFeel != MotionFeel.REDUCED) 0.96f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "tileScale")
     val visual = remember(entry.isDirectory, entry.extension, palette) { fileVisualFor(entry, palette) }
-
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(palette.cardRadius))
+        modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(palette.cardRadius))
             .background(if (selected) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
-            .padding(6.dp)
+            .padding(5.dp)
     ) {
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(palette.cardRadius),
-            intensity = settings.glassIntensity,
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
-        ) {
-            FileThumbnailOrIconV3(entry, visual, 74.dp, palette.iconRadius, settings.showThumbnails, fillGrid = true)
-            if (selectionMode) {
-                Icon(
-                    if (selected) SwiftIcons.CheckCircle else SwiftIcons.CircleOutline,
-                    contentDescription = null,
-                    tint = if (selected) palette.accent else Color.White,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
-                )
-            }
+        LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity, modifier = Modifier.fillMaxWidth().aspectRatio(1f)) {
+            FileThumbOrIconV4(entry, visual, 74.dp, palette.iconRadius, settings.showThumbnails, fillGrid = true)
+            if (selectionMode) Icon(if (selected) SwiftIcons.CheckCircle else SwiftIcons.CircleOutline, null, tint = if (selected) palette.accent else Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp))
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            displayName(entry, settings.showExtensions),
-            style = MaterialTheme.typography.labelMedium,
-            color = palette.label,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
+        Spacer(Modifier.height(5.dp))
+        Text(displayName(entry, settings.showExtensions), style = MaterialTheme.typography.labelMedium, color = palette.label, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-private fun FileThumbnailOrIconV3(
-    entry: FileEntry,
-    visual: FileVisual,
-    size: Dp,
-    corner: Dp,
-    showThumbs: Boolean,
-    fillGrid: Boolean = false
-) {
+private fun FileThumbOrIconV4(entry: FileEntry, visual: FileVisual, size: Dp, corner: Dp, showThumbs: Boolean, fillGrid: Boolean = false) {
+    val context = LocalContext.current
     val canThumb = showThumbs && !entry.isDirectory && ThumbnailCache.supports(entry.extension)
     var bitmap by remember(entry.path, entry.lastModifiedMs, canThumb) {
         mutableStateOf<Bitmap?>(if (canThumb) ThumbnailCache.getCached(entry.path, entry.lastModifiedMs) else null)
     }
     LaunchedEffect(entry.path, entry.lastModifiedMs, canThumb) {
-        if (canThumb && bitmap == null) bitmap = ThumbnailCache.load(entry.path, entry.extension, entry.lastModifiedMs)
+        if (canThumb && bitmap == null) bitmap = ThumbnailCache.load(context, entry.path, entry.extension, entry.lastModifiedMs)
     }
     Box(
-        modifier = (if (fillGrid) Modifier.fillMaxSize() else Modifier.size(size))
-            .clip(RoundedCornerShape(corner))
-            .background(if (bitmap != null) Color.Transparent else visual.bg),
+        modifier = (if (fillGrid) Modifier.fillMaxSize() else Modifier.size(size)).clip(RoundedCornerShape(corner)).background(if (bitmap != null) Color.Transparent else visual.bg),
         contentAlignment = Alignment.Center
     ) {
         Crossfade(targetState = bitmap, animationSpec = tween(180), label = "thumbFade") { bmp ->
-            if (bmp != null) {
-                Image(bmp.asImageBitmap(), contentDescription = entry.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            } else {
-                Icon(visual.icon, contentDescription = null, tint = visual.tint, modifier = Modifier.size(if (fillGrid) 38.dp else 23.dp))
-            }
+            if (bmp != null) Image(bmp.asImageBitmap(), entry.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else Icon(visual.icon, null, tint = visual.tint, modifier = Modifier.size(if (fillGrid) 38.dp else 22.dp))
         }
     }
 }
 
 @Composable
-private fun AppleSearchBarV3(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    placeholder: String,
-    intensity: GlassIntensity,
-    modifier: Modifier = Modifier
-) {
+private fun AppleSearchBarV4(query: String, onQueryChange: (String) -> Unit, placeholder: String, intensity: GlassIntensity, modifier: Modifier = Modifier) {
     val palette = LocalSwiftPalette.current
-    LiquidGlassSurface(
-        shape = RoundedCornerShape(14.dp),
-        intensity = intensity,
-        modifier = modifier.fillMaxWidth().height(42.dp)
-    ) {
+    LiquidGlassSurface(shape = RoundedCornerShape(14.dp), intensity = intensity, modifier = modifier.fillMaxWidth().height(42.dp)) {
         Row(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(SwiftIcons.Search, contentDescription = null, tint = palette.labelSecondary, modifier = Modifier.size(18.dp))
+            Icon(SwiftIcons.Search, null, tint = palette.labelSecondary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = palette.labelSecondary)
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.label),
-                    cursorBrush = SolidColor(palette.accent),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (query.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicTextField(value = query, onValueChange = onQueryChange, singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.label), cursorBrush = SolidColor(palette.accent), modifier = Modifier.fillMaxWidth())
             }
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
-                    Icon(SwiftIcons.Close, contentDescription = "Clear", tint = palette.labelSecondary, modifier = Modifier.size(16.dp))
-                }
+            if (query.isNotEmpty()) IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
+                Icon(SwiftIcons.Close, "Clear", tint = palette.labelSecondary, modifier = Modifier.size(16.dp))
             }
         }
     }
 }
 
 @Composable
-private fun FileInfoSheetContentV3(
+private fun FileInfoSheetContentV4(
     entry: FileEntry,
     meta: EntryMeta,
+    apkInfo: ApkInfo?,
     settings: AppSettings,
     isPinned: Boolean,
     sha256: String?,
@@ -1982,72 +1663,53 @@ private fun FileInfoSheetContentV3(
     onCopyText: (String, String) -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    onHex: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
     val palette = LocalSwiftPalette.current
     val visual = remember(entry.isDirectory, entry.extension, palette) { fileVisualFor(entry, palette) }
-
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        FileThumbnailOrIconV3(entry, visual, 68.dp, 18.dp, settings.showThumbnails)
-        Spacer(Modifier.height(12.dp))
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        FileThumbOrIconV4(entry, visual, 68.dp, 18.dp, settings.showThumbnails)
+        Spacer(Modifier.height(10.dp))
         Text(entry.name, style = MaterialTheme.typography.titleMedium, color = palette.label, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(14.dp))
-
+        Spacer(Modifier.height(12.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             InfoQuickAction("Open", SwiftIcons.FolderOutline, palette.accent, settings.glassIntensity, Modifier.weight(1f), onOpen)
-            if (entry.isDirectory) {
-                InfoQuickAction(if (isPinned) "Unpin" else "Pin", if (isPinned) SwiftIcons.StarFilled else SwiftIcons.StarOutline, palette.orange, settings.glassIntensity, Modifier.weight(1f), onTogglePin)
-            } else {
+            if (entry.isDirectory) InfoQuickAction(if (isPinned) "Unpin" else "Pin", if (isPinned) SwiftIcons.StarFilled else SwiftIcons.StarOutline, palette.orange, settings.glassIntensity, Modifier.weight(1f), onTogglePin)
+            else {
                 InfoQuickAction("Share", SwiftIcons.Share, palette.accent, settings.glassIntensity, Modifier.weight(1f), onShare)
+                InfoQuickAction("HEX", SwiftIcons.Layers, palette.teal, settings.glassIntensity, Modifier.weight(1f), onHex)
             }
             InfoQuickAction("Rename", SwiftIcons.Edit, palette.accent, settings.glassIntensity, Modifier.weight(1f), onRename)
             InfoQuickAction("Delete", SwiftIcons.Trash, palette.red, settings.glassIntensity, Modifier.weight(1f), onDelete)
         }
-
-        Spacer(Modifier.height(14.dp))
-
+        Spacer(Modifier.height(12.dp))
         LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity, modifier = Modifier.fillMaxWidth()) {
             Column {
                 InfoRow("Type", if (entry.isDirectory) "Folder" else entry.extension.uppercase(Locale.ROOT).ifEmpty { "File" })
                 HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 16.dp))
-                InfoRow(
-                    if (entry.isDirectory) "Items" else "Size",
-                    if (entry.isDirectory) (if (meta.childCount >= 0) "${meta.childCount} items" else "—") else FastTransferEngine.formatBytes(entry.sizeBytes)
-                )
+                InfoRow(if (entry.isDirectory) "Items" else "Size", if (entry.isDirectory) (if (meta.childCount >= 0) "${meta.childCount} items" else "—") else formatSize(entry.sizeBytes, settings))
                 HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 16.dp))
                 InfoRow("Modified", formatFullDate(entry.lastModifiedMs))
+                if (apkInfo != null) {
+                    HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 16.dp))
+                    InfoRow("Package", apkInfo.packageName)
+                    HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 16.dp))
+                    InfoRow("Version", "${apkInfo.versionName} (${apkInfo.versionCode}) · API ${apkInfo.minSdk}+")
+                }
                 if (!entry.isDirectory) {
                     HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            if (sha256 != null) onCopyText("SHA-256", sha256) else onComputeHash()
-                        }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth().clickable { if (sha256 != null) onCopyText("SHA-256", sha256) else onComputeHash() }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("SHA-256 Checksum", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary)
-                            Text(
-                                text = when {
-                                    hashing -> "Computing…"
-                                    sha256 != null -> sha256.take(24) + "…"
-                                    else -> "Tap to verify file integrity"
-                                },
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = if (sha256 != null) FontFamily.Monospace else FontFamily.Default),
-                                color = palette.label
-                            )
+                            Text("SHA-256", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary)
+                            Text(when { hashing -> "Computing…"; sha256 != null -> sha256.take(24) + "…"; else -> "Tap to verify" }, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = if (sha256 != null) FontFamily.Monospace else FontFamily.Default), color = palette.label)
                         }
                         Text(if (sha256 != null) "Copy" else "Verify", style = MaterialTheme.typography.labelLarge, color = palette.accentText)
                     }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = palette.separator, modifier = Modifier.padding(start = 16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onCopyText("Path", entry.path) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier.fillMaxWidth().clickable { onCopyText("Path", entry.path) }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Path", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary)
                         Text(entry.path, style = MaterialTheme.typography.bodyMedium, color = palette.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -2062,101 +1724,55 @@ private fun FileInfoSheetContentV3(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BatchRenameSheet(
-    paths: List<String>,
-    glassIntensity: GlassIntensity,
-    onDismiss: () -> Unit,
-    onApply: (BatchRenameMode, String, String) -> Unit
-) {
+private fun BatchRenameSheet(paths: List<String>, glassIntensity: GlassIntensity, onDismiss: () -> Unit, onApply: (BatchRenameMode, String, String) -> Unit) {
     val palette = LocalSwiftPalette.current
     var mode by remember { mutableStateOf(BatchRenameMode.PREFIX) }
     var arg1 by remember { mutableStateOf("") }
     var arg2 by remember { mutableStateOf("") }
     val sampleOriginal = remember(paths) { File(paths.first()).name }
     val samplePreview = AdvancedTools.previewBatchName(sampleOriginal, mode, arg1, arg2, 0)
-
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bgGrouped) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Batch Rename (${paths.size})", style = MaterialTheme.typography.headlineSmall, color = palette.label)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 BatchRenameMode.entries.forEach { m ->
-                    val active = m == mode
-                    Box(
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                            .background(if (active) palette.accent else palette.bgPill)
-                            .clickable { mode = m }.padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text(m.label, style = MaterialTheme.typography.labelMedium, color = if (active) Color.White else palette.label) }
+                    val act = m == mode
+                    Box(modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (act) palette.accent else palette.bgPill).clickable { mode = m }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Text(m.label, style = MaterialTheme.typography.labelMedium, color = if (act) Color.White else palette.label)
+                    }
                 }
             }
-            OutlinedTextField(
-                value = arg1,
-                onValueChange = { arg1 = it },
-                label = {
-                    Text(when (mode) {
-                        BatchRenameMode.PREFIX -> "Prefix text"
-                        BatchRenameMode.SUFFIX -> "Suffix text"
-                        BatchRenameMode.REPLACE -> "Find text"
-                        BatchRenameMode.NUMBER -> "Base name (e.g. photo)"
-                    })
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (mode == BatchRenameMode.REPLACE) {
-                OutlinedTextField(value = arg2, onValueChange = { arg2 = it }, label = { Text("Replace with") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            }
+            OutlinedTextField(value = arg1, onValueChange = { arg1 = it }, label = { Text(when (mode) { BatchRenameMode.PREFIX -> "Prefix"; BatchRenameMode.SUFFIX -> "Suffix"; BatchRenameMode.REPLACE -> "Find"; BatchRenameMode.NUMBER -> "Base name" }) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (mode == BatchRenameMode.REPLACE) OutlinedTextField(value = arg2, onValueChange = { arg2 = it }, label = { Text("Replace with") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = glassIntensity, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text("LIVE PREVIEW", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary)
-                    Spacer(Modifier.height(4.dp))
-                    Text("$sampleOriginal  →  $samplePreview", style = MaterialTheme.typography.bodyMedium, color = palette.accentText, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("$sampleOriginal  →  $samplePreview", style = MaterialTheme.typography.bodyMedium, color = palette.accentText, maxLines = 2)
                 }
             }
-            Button(
-                onClick = { onApply(mode, arg1, arg2) },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) { Text("Rename ${paths.size} Items") }
+            Button(onClick = { onApply(mode, arg1, arg2) }, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill), modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                Text("Rename ${paths.size} Items")
+            }
         }
     }
 }
 
 @Composable
 private fun ActionPillItem(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 6.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
         Spacer(Modifier.height(2.dp))
         Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
     }
 }
 
 @Composable
-private fun SheetSegment(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val palette = LocalSwiftPalette.current
-    Row(
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.clip(RoundedCornerShape(12.dp)).background(if (selected) palette.accent else Color.Transparent).clickable(onClick = onClick).padding(vertical = 10.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = if (selected) Color.White else palette.label, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) Color.White else palette.label)
-    }
-}
-
-@Composable
 private fun InfoQuickAction(label: String, icon: ImageVector, tint: Color, intensity: GlassIntensity, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val palette = LocalSwiftPalette.current
     LiquidGlassSurface(shape = RoundedCornerShape(14.dp), intensity = intensity, modifier = modifier.clickable(onClick = onClick)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp)) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.height(4.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.height(3.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
         }
     }
 }
@@ -2164,18 +1780,19 @@ private fun InfoQuickAction(label: String, icon: ImageVector, tint: Color, inten
 @Composable
 private fun InfoRow(label: String, value: String) {
     val palette = LocalSwiftPalette.current
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.label)
+        Spacer(Modifier.width(12.dp))
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun EmptyStateViewV3(icon: ImageVector, title: String, subtitle: String) {
+private fun EmptyStateViewV4(icon: ImageVector, title: String, subtitle: String) {
     val palette = LocalSwiftPalette.current
     Column(modifier = Modifier.fillMaxSize().padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(modifier = Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(palette.bgPill), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = palette.labelSecondary, modifier = Modifier.size(30.dp))
+            Icon(icon, null, tint = palette.labelSecondary, modifier = Modifier.size(30.dp))
         }
         Spacer(Modifier.height(14.dp))
         Text(title, style = MaterialTheme.typography.titleMedium, color = palette.label)
@@ -2189,22 +1806,19 @@ private fun StoragePermissionScreen(glassIntensity: GlassIntensity, onGrantClick
     val palette = LocalSwiftPalette.current
     LiquidGlassBackdrop {
         Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(28.dp), contentAlignment = Alignment.Center) {
-            LiquidGlassSurface(shape = RoundedCornerShape(28.dp), intensity = glassIntensity, elevation = 8.dp, modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp)) {
+            LiquidGlassSurface(shape = RoundedCornerShape(28.dp), intensity = glassIntensity, elevation = 10.dp, modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp)) {
                 Column(modifier = Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(modifier = Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)).background(palette.accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                        Icon(SwiftIcons.FolderFilled, contentDescription = null, tint = palette.accent, modifier = Modifier.size(40.dp))
+                        Icon(SwiftIcons.FolderFilled, null, tint = palette.accent, modifier = Modifier.size(40.dp))
                     }
                     Spacer(Modifier.height(18.dp))
                     Text("Welcome to SwiftFile", style = MaterialTheme.typography.headlineSmall, color = palette.label, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(10.dp))
-                    Text("Grant storage access to browse, search, preview, clean duplicates, and transfer files at full native speed.", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary, textAlign = TextAlign.Center)
+                    Text("100% offline file manager with zero internet permission, Liquid Glass UI, built-in music player, viewers, and archive tools.", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(24.dp))
-                    Button(
-                        onClick = onGrantClick,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill),
-                        modifier = Modifier.fillMaxWidth().height(50.dp)
-                    ) { Text("Allow File Access", style = MaterialTheme.typography.titleMedium) }
+                    Button(onClick = onGrantClick, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill), modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                        Text("Allow File Access", style = MaterialTheme.typography.titleMedium)
+                    }
                 }
             }
         }
@@ -2212,15 +1826,7 @@ private fun StoragePermissionScreen(glassIntensity: GlassIntensity, onGrantClick
 }
 
 @Composable
-private fun TextInputDialog(
-    title: String,
-    initialText: String,
-    selectStem: Boolean,
-    confirmLabel: String,
-    placeholder: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
+private fun TextInputDialog(title: String, initialText: String, selectStem: Boolean, confirmLabel: String, placeholder: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     val palette = LocalSwiftPalette.current
     val focusRequester = remember { FocusRequester() }
     val initRange = remember(initialText, selectStem) {
@@ -2233,26 +1839,18 @@ private fun TextInputDialog(
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.bgElevated,
+        onDismissRequest = onDismiss, containerColor = palette.bgElevated,
         title = { Text(title, color = palette.label) },
         text = {
             OutlinedTextField(
-                value = value,
-                onValueChange = { value = it },
-                placeholder = { Text(placeholder) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                value = value, onValueChange = { value = it }, placeholder = { Text(placeholder) },
+                singleLine = true, shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (value.text.isNotBlank()) onConfirm(value.text.trim()) }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
             )
         },
-        confirmButton = {
-            TextButton(enabled = value.text.isNotBlank(), onClick = { onConfirm(value.text.trim()) }) {
-                Text(confirmLabel, color = palette.accentText, fontWeight = FontWeight.SemiBold)
-            }
-        },
+        confirmButton = { TextButton(enabled = value.text.isNotBlank(), onClick = { onConfirm(value.text.trim()) }) { Text(confirmLabel, color = palette.accentText, fontWeight = FontWeight.SemiBold) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = palette.labelSecondary) } }
     )
 }

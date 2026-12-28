@@ -520,4 +520,65 @@ object SwiftIcons {
             }
         }
     }
+
+    val Play: ImageVector by lazy {
+        stroked("Play") {
+            fillPath {
+                moveTo(7f, 4.8f)
+                lineTo(19f, 12f)
+                lineTo(7f, 19.2f)
+                close()
+            }
+        }
+    }
+
+    val Pause: ImageVector by lazy {
+        stroked("Pause") {
+            fillPath {
+                moveTo(6.5f, 5f); horizontalLineTo(10.2f); verticalLineTo(19f); horizontalLineTo(6.5f); close()
+                moveTo(13.8f, 5f); horizontalLineTo(17.5f); verticalLineTo(19f); horizontalLineTo(13.8f); close()
+            }
+        }
+    }
+
+    val SkipNext: ImageVector by lazy {
+        stroked("SkipNext") {
+            fillPath {
+                moveTo(5f, 6f); lineTo(14.5f, 12f); lineTo(5f, 18f); close()
+                moveTo(16f, 6f); horizontalLineTo(18.8f); verticalLineTo(18f); horizontalLineTo(16f); close()
+            }
+        }
+    }
+
+    val SkipPrev: ImageVector by lazy {
+        stroked("SkipPrev") {
+            fillPath {
+                moveTo(19f, 6f); lineTo(9.5f, 12f); lineTo(19f, 18f); close()
+                moveTo(5.2f, 6f); horizontalLineTo(8f); verticalLineTo(18f); horizontalLineTo(5.2f); close()
+            }
+        }
+    }
+
+    val Lock: ImageVector by lazy {
+        stroked("Lock") {
+            strokePath {
+                moveTo(5.5f, 11f); horizontalLineTo(18.5f); verticalLineTo(20f); horizontalLineTo(5.5f); close()
+                moveTo(8f, 11f); verticalLineTo(8f)
+                curveTo(8f, 5.8f, 9.8f, 4f, 12f, 4f)
+                curveTo(14.2f, 4f, 16f, 5.8f, 16f, 8f)
+                verticalLineTo(11f)
+            }
+        }
+    }
+
+    val Restore: ImageVector by lazy {
+        stroked("Restore") {
+            strokePath {
+                moveTo(4.5f, 12f)
+                arcToRelative(7.5f, 7.5f, 0f, true, true, 2.2f, 5.3f)
+                moveTo(4.5f, 16.5f); verticalLineTo(12f); horizontalLineTo(9f)
+                moveTo(12f, 8.5f); verticalLineTo(12.2f); lineTo(14.6f, 13.8f)
+            }
+        }
+    }
 }
