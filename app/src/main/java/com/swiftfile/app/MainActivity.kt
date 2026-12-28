@@ -164,7 +164,16 @@ import com.swiftfile.app.data.TrashItem
 import com.swiftfile.app.data.TrashManager
 import com.swiftfile.app.data.ViewMode
 import com.swiftfile.app.ui.components.ArchiveBrowserSheet
+import com.swiftfile.app.ui.components.BottomScrollEdgeFade
 import com.swiftfile.app.ui.components.CreateArchiveSheet
+import com.swiftfile.app.ui.components.GlassButton
+import com.swiftfile.app.ui.components.GlassButtonGroup
+import com.swiftfile.app.ui.components.GlassButtonGroupItem
+import com.swiftfile.app.ui.components.GlassGroupDivider
+import com.swiftfile.app.ui.components.GlassSegmentedTabs
+import com.swiftfile.app.ui.components.GlassSwitch
+import com.swiftfile.app.ui.components.GlassToastData
+import com.swiftfile.app.ui.components.GlassToastHost
 import com.swiftfile.app.ui.components.HexViewerSheet
 import com.swiftfile.app.ui.components.ImageViewerDialog
 import com.swiftfile.app.ui.components.MiniMusicPlayerBar
@@ -608,23 +617,40 @@ fun SwiftFileApp(
         }
     }
 
+    var activeToast by remember { mutableStateOf<GlassToastData?>(null) }
+    LaunchedEffect(activeToast) {
+        if (activeToast != null) {
+            kotlinx.coroutines.delay(if (activeToast?.actionLabel != null) 4000L else 2200L)
+            activeToast = null
+        }
+    }
+
     val performDelete: (List<String>, Boolean) -> Unit = { targets, forcePermanent ->
         scope.launch {
             var failed = 0
+            val trashed = mutableListOf<TrashItem>()
             for (p in targets) {
-                val ok = if (settings.useTrash && !forcePermanent) {
-                    TrashManager.moveToTrash(initialPath, p) != null
+                if (settings.useTrash && !forcePermanent) {
+                    val item = TrashManager.moveToTrash(initialPath, p)
+                    if (item != null) trashed.add(item) else failed++
                 } else {
-                    FastTransferEngine.deleteEntry(File(p))
+                    if (!FastTransferEngine.deleteEntry(File(p))) failed++
                 }
-                if (!ok) failed++
             }
-            val msg = when {
-                failed > 0 -> "$failed item(s) failed"
-                settings.useTrash && !forcePermanent -> "Moved ${targets.size} item(s) to Trash"
-                else -> "Deleted ${targets.size} item(s)"
+            activeToast = when {
+                failed > 0 -> GlassToastData("$failed item(s) failed")
+                trashed.isNotEmpty() -> GlassToastData(
+                    message = "Moved ${trashed.size} item(s) to Trash",
+                    actionLabel = "Undo",
+                    onAction = {
+                        scope.launch {
+                            trashed.forEach { TrashManager.restore(initialPath, it) }
+                            refreshTick++
+                        }
+                    }
+                )
+                else -> GlassToastData("Deleted ${targets.size} item(s)")
             }
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             refreshTick++
         }
     }
@@ -901,6 +927,22 @@ fun SwiftFileApp(
                 }
             }
 
+            // Smooth scroll edge dissolve beneath the Liquid Glass dock
+            BottomScrollEdgeFade(
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+
+            // Floating Liquid Glass Toast (with Undo support)
+            GlassToastHost(
+                toast = activeToast,
+                intensity = settings.glassIntensity,
+                onDismiss = { activeToast = null },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 12.dp)
+            )
+
             // Floating Functional Layer: Mini Music Player + Contextual Pill + Sliding Liquid Glass Dock
             Column(
                 modifier = Modifier
@@ -1065,19 +1107,18 @@ fun SwiftFileApp(
         ModalBottomSheet(onDismissRequest = { showOptionsSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bgGrouped) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 26.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("View Options", style = MaterialTheme.typography.headlineSmall, color = palette.label)
-                LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ViewMode.entries.forEach { vm ->
-                            val act = vm == viewMode
-                            Box(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (act) palette.accent else Color.Transparent).clickable { viewMode = vm }.padding(vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) { Text(vm.label, style = MaterialTheme.typography.labelSmall, color = if (act) Color.White else palette.label) }
-                        }
+                ContentCardSurface(shape = RoundedCornerShape(palette.cardRadius), elevation = 1.dp) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                        GlassSegmentedTabs(
+                            options = ViewMode.entries,
+                            selected = viewMode,
+                            label = { it.label },
+                            onSelect = { viewMode = it }
+                        )
                     }
                 }
-                Text("SORT BY", style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary, modifier = Modifier.padding(start = 12.dp))
-                LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
+                Text("Sort by", style = MaterialTheme.typography.titleMedium, color = palette.label, modifier = Modifier.padding(start = 6.dp))
+                ContentCardSurface(shape = RoundedCornerShape(palette.cardRadius), elevation = 1.dp) {
                     Column {
                         SortOrder.entries.forEachIndexed { idx, order ->
                             val isCur = sortOrder == order
@@ -1094,13 +1135,13 @@ fun SwiftFileApp(
                         }
                     }
                 }
-                LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity) {
+                ContentCardSurface(shape = RoundedCornerShape(palette.cardRadius), elevation = 1.dp) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onUpdateSettings(settings.copy(showHidden = !settings.showHidden)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().clickable { onUpdateSettings(settings.copy(showHidden = !settings.showHidden)) }.padding(horizontal = 16.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Show hidden files", style = MaterialTheme.typography.bodyLarge, color = palette.label, modifier = Modifier.weight(1f))
-                        Switch(checked = settings.showHidden, onCheckedChange = { onUpdateSettings(settings.copy(showHidden = it)) }, colors = SwitchDefaults.colors(checkedTrackColor = palette.accent))
+                        GlassSwitch(checked = settings.showHidden, onCheckedChange = { onUpdateSettings(settings.copy(showHidden = it)) })
                     }
                 }
             }
@@ -1369,10 +1410,19 @@ private fun BrowseScreenV4(
                 TextButton(onClick = onSelectAll) { Text(if (selectedSet.size == entries.size && entries.isNotEmpty()) "None" else "All", color = palette.accentText) }
                 TextButton(onClick = onCancelSelection) { Text("Done", color = palette.accentText, fontWeight = FontWeight.SemiBold) }
             } else {
-                IconButton(onClick = onNewFile) { Icon(SwiftIcons.PlusFile, "New file", tint = palette.accent, modifier = Modifier.size(21.dp)) }
-                IconButton(onClick = onNewFolder) { Icon(SwiftIcons.PlusFolder, "New folder", tint = palette.accent, modifier = Modifier.size(22.dp)) }
-                IconButton(onClick = onCycleView) { Icon(if (viewMode == ViewMode.GRID || viewMode == ViewMode.GALLERY) SwiftIcons.ListView else SwiftIcons.GridView, "View", tint = palette.accent, modifier = Modifier.size(21.dp)) }
-                IconButton(onClick = onOpenOptions) { Icon(SwiftIcons.MoreHoriz, "Options", tint = palette.accent, modifier = Modifier.size(23.dp)) }
+                GlassButtonGroup(intensity = settings.glassIntensity) {
+                    GlassButtonGroupItem(SwiftIcons.PlusFile, "New file", onNewFile)
+                    GlassGroupDivider()
+                    GlassButtonGroupItem(SwiftIcons.PlusFolder, "New folder", onNewFolder)
+                    GlassGroupDivider()
+                    GlassButtonGroupItem(
+                        if (viewMode == ViewMode.GRID || viewMode == ViewMode.GALLERY) SwiftIcons.ListView else SwiftIcons.GridView,
+                        "Switch view",
+                        onCycleView
+                    )
+                    GlassGroupDivider()
+                    GlassButtonGroupItem(SwiftIcons.MoreHoriz, "Options", onOpenOptions)
+                }
             }
         }
 
@@ -1837,9 +1887,14 @@ private fun StoragePermissionScreen(glassIntensity: GlassIntensity, onGrantClick
                     Spacer(Modifier.height(10.dp))
                     Text("100% offline file manager with zero internet permission, Liquid Glass UI, built-in music player, viewers, and archive tools.", style = MaterialTheme.typography.bodyMedium, color = palette.labelSecondary, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(24.dp))
-                    Button(onClick = onGrantClick, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill), modifier = Modifier.fillMaxWidth().height(50.dp)) {
-                        Text("Allow File Access", style = MaterialTheme.typography.titleMedium)
-                    }
+                    GlassButton(
+                        text = "Allow File Access",
+                        onClick = onGrantClick,
+                        intensity = glassIntensity,
+                        tinted = true,
+                        height = 50.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

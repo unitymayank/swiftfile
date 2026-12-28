@@ -33,8 +33,9 @@ import androidx.compose.ui.unit.dp
 import com.swiftfile.app.data.AppSettings
 import com.swiftfile.app.data.FastTransferEngine
 import com.swiftfile.app.data.TrashItem
+import com.swiftfile.app.ui.components.GlassButton
 import com.swiftfile.app.ui.icons.SwiftIcons
-import com.swiftfile.app.ui.theme.LiquidGlassSurface
+import com.swiftfile.app.ui.theme.ContentCardSurface
 import com.swiftfile.app.ui.theme.LocalSwiftPalette
 
 @Composable
@@ -64,15 +65,14 @@ fun TrashScreen(
                 )
             }
             if (items.isNotEmpty()) {
-                Button(
+                GlassButton(
+                    text = "Empty",
                     onClick = onEmptyAll,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.redFill),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    Text("Empty", style = MaterialTheme.typography.labelMedium)
-                }
+                    intensity = settings.glassIntensity,
+                    tinted = true,
+                    tintColor = palette.redFill,
+                    height = 38.dp
+                )
             }
         }
 
@@ -98,9 +98,9 @@ fun TrashScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 itemsIndexed(items, key = { _, it -> it.id }) { _, item ->
-                    LiquidGlassSurface(
+                    ContentCardSurface(
                         shape = RoundedCornerShape(cardRadius),
-                        intensity = settings.glassIntensity,
+                        elevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(

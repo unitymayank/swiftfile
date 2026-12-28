@@ -66,7 +66,10 @@ import com.swiftfile.app.data.ThemeMode
 import com.swiftfile.app.data.TransferBufferPreset
 import com.swiftfile.app.data.TrashRetention
 import com.swiftfile.app.data.ViewMode
+import com.swiftfile.app.ui.components.GlassSegmentedTabs
+import com.swiftfile.app.ui.components.GlassSwitch
 import com.swiftfile.app.ui.icons.SwiftIcons
+import com.swiftfile.app.ui.theme.ContentCardSurface
 import com.swiftfile.app.ui.theme.LiquidGlassSurface
 import com.swiftfile.app.ui.theme.LocalSwiftPalette
 
@@ -449,8 +452,8 @@ fun SettingsScreen(
 private fun SettingsGroup(title: String, settings: AppSettings, content: @Composable () -> Unit) {
     val palette = LocalSwiftPalette.current
     Column {
-        Text(title, style = MaterialTheme.typography.labelSmall, color = palette.labelSecondary, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
-        LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = settings.glassIntensity, modifier = Modifier.fillMaxWidth()) {
+        Text(title.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium, color = palette.label, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
+        ContentCardSurface(shape = RoundedCornerShape(palette.cardRadius), elevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
             Column { content() }
         }
     }
@@ -473,13 +476,13 @@ private fun SettingsBlock(title: String, icon: ImageVector, iconTint: Color, con
 private fun SettingsToggleRow(title: String, icon: ImageVector, iconTint: Color, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val palette = LocalSwiftPalette.current
     Row(
-        modifier = Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(horizontal = 16.dp, vertical = 9.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIconBadge(icon, iconTint)
         Spacer(Modifier.width(12.dp))
         Text(title, style = MaterialTheme.typography.bodyLarge, color = palette.label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(checkedTrackColor = palette.accent))
+        GlassSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -499,21 +502,5 @@ private fun SettingsDivider() {
 
 @Composable
 private fun <T> SegmentedChips(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
-    val palette = LocalSwiftPalette.current
-    Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(palette.bgPill).padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        options.forEach { option ->
-            val isSel = option == selected
-            val bg by animateColorAsState(if (isSel) palette.accent else Color.Transparent, tween(160), label = "segBg")
-            val fg by animateColorAsState(if (isSel) Color.White else palette.label, tween(160), label = "segFg")
-            Box(
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(bg).clickable { onSelect(option) }.padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(label(option), style = MaterialTheme.typography.labelSmall, fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium, color = fg, maxLines = 1)
-            }
-        }
-    }
+    GlassSegmentedTabs(options = options, selected = selected, label = label, onSelect = onSelect)
 }

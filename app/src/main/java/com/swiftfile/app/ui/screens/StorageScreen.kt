@@ -35,8 +35,10 @@ import com.swiftfile.app.data.AppSettings
 import com.swiftfile.app.data.FastTransferEngine
 import com.swiftfile.app.data.FileCategory
 import com.swiftfile.app.data.StorageBreakdown
+import com.swiftfile.app.ui.components.GlassButtonGroup
+import com.swiftfile.app.ui.components.GlassButtonGroupItem
 import com.swiftfile.app.ui.icons.SwiftIcons
-import com.swiftfile.app.ui.theme.LiquidGlassSurface
+import com.swiftfile.app.ui.theme.ContentCardSurface
 import com.swiftfile.app.ui.theme.LocalSwiftPalette
 
 @Composable
@@ -66,7 +68,7 @@ fun StorageScreenV3(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -83,23 +85,17 @@ fun StorageScreenV3(
                     color = palette.label,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onRefresh) {
-                    Icon(
-                        SwiftIcons.Refresh,
-                        contentDescription = "Rescan storage",
-                        tint = palette.accent,
-                        modifier = Modifier.size(21.dp)
-                    )
+                GlassButtonGroup(intensity = settings.glassIntensity) {
+                    GlassButtonGroupItem(SwiftIcons.Refresh, "Rescan storage", onRefresh)
                 }
             }
         }
 
-        // Liquid Glass Segmented Overview Card
+        // Opaque Content-Layer Storage Overview Card
         item(key = "overview") {
-            LiquidGlassSurface(
+            ContentCardSurface(
                 shape = cardShape,
-                intensity = settings.glassIntensity,
-                elevation = 3.dp,
+                elevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -159,18 +155,18 @@ fun StorageScreenV3(
             }
         }
 
-        // SMART TOOLS (Unique Advanced Features)
+        // Smart Tools
         item(key = "tools") {
             Column {
                 Text(
-                    text = "SMART TOOLS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.labelSecondary,
-                    modifier = Modifier.padding(start = 12.dp, bottom = 6.dp)
+                    text = "Smart tools",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.label,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
                 )
-                LiquidGlassSurface(
+                ContentCardSurface(
                     shape = cardShape,
-                    intensity = settings.glassIntensity,
+                    elevation = 1.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
@@ -202,18 +198,18 @@ fun StorageScreenV3(
             }
         }
 
-        // Category breakdown grouped glass list
+        // Categories
         item(key = "categories") {
             Column {
                 Text(
-                    text = "CATEGORIES",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.labelSecondary,
-                    modifier = Modifier.padding(start = 12.dp, bottom = 6.dp)
+                    text = "Categories",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.label,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
                 )
-                LiquidGlassSurface(
+                ContentCardSurface(
                     shape = cardShape,
-                    intensity = settings.glassIntensity,
+                    elevation = 1.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {

@@ -52,7 +52,11 @@ import com.swiftfile.app.data.ArchiveEntryInfo
 import com.swiftfile.app.data.FastTransferEngine
 import com.swiftfile.app.data.FileEntry
 import com.swiftfile.app.data.GlassIntensity
+import com.swiftfile.app.ui.components.GlassButton
+import com.swiftfile.app.ui.components.GlassSegmentedTabs
+import com.swiftfile.app.ui.components.GlassSwitch
 import com.swiftfile.app.ui.icons.SwiftIcons
+import com.swiftfile.app.ui.theme.ContentCardSurface
 import com.swiftfile.app.ui.theme.LiquidGlassSurface
 import com.swiftfile.app.ui.theme.LocalSwiftPalette
 import kotlinx.coroutines.launch
@@ -104,60 +108,42 @@ fun CreateArchiveSheet(
                 )
             }
 
-            // Format selector
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ArchiveCreateFormat.entries.forEach { fmt ->
-                    val active = fmt == format
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) palette.accent else palette.bgPill)
-                            .clickable { format = fmt }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(fmt.label, style = MaterialTheme.typography.labelMedium, color = if (active) Color.White else palette.label)
-                    }
-                }
-            }
+            // Format selector (sliding Liquid Glass lens)
+            GlassSegmentedTabs(
+                options = ArchiveCreateFormat.entries,
+                selected = format,
+                label = { it.label },
+                onSelect = { format = it }
+            )
 
             // Compression level
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Level", style = MaterialTheme.typography.labelMedium, color = palette.labelSecondary, modifier = Modifier.width(44.dp))
-                listOf(0 to "Store", 3 to "Fast", 6 to "Normal", 9 to "Max").forEach { (lv, lbl) ->
-                    val active = level == lv
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) palette.accent else palette.bgPill)
-                            .clickable { level = lv }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text(lbl, style = MaterialTheme.typography.labelSmall, color = if (active) Color.White else palette.label) }
-                }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Level", style = MaterialTheme.typography.labelMedium, color = palette.labelSecondary, modifier = Modifier.width(42.dp))
+                GlassSegmentedTabs(
+                    options = listOf(0 to "Store", 3 to "Fast", 6 to "Normal", 9 to "Max"),
+                    selected = listOf(0 to "Store", 3 to "Fast", 6 to "Normal", 9 to "Max").first { it.first == level },
+                    label = { it.second },
+                    onSelect = { level = it.first },
+                    modifier = Modifier.weight(1f),
+                    height = 34.dp
+                )
             }
 
             // Split volumes
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Split", style = MaterialTheme.typography.labelMedium, color = palette.labelSecondary, modifier = Modifier.width(44.dp))
-                listOf(0L to "Off", 10L to "10 MB", 50L to "50 MB", 100L to "100 MB").forEach { (mb, lbl) ->
-                    val active = splitMb == mb
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) palette.accent else palette.bgPill)
-                            .clickable { splitMb = mb }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text(lbl, style = MaterialTheme.typography.labelSmall, color = if (active) Color.White else palette.label) }
-                }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Split", style = MaterialTheme.typography.labelMedium, color = palette.labelSecondary, modifier = Modifier.width(42.dp))
+                GlassSegmentedTabs(
+                    options = listOf(0L to "Off", 10L to "10 MB", 50L to "50 MB", 100L to "100 MB"),
+                    selected = listOf(0L to "Off", 10L to "10 MB", 50L to "50 MB", 100L to "100 MB").first { it.first == splitMb },
+                    label = { it.second },
+                    onSelect = { splitMb = it.first },
+                    modifier = Modifier.weight(1f),
+                    height = 34.dp
+                )
             }
 
-            LiquidGlassSurface(shape = RoundedCornerShape(palette.cardRadius), intensity = intensity) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+            ContentCardSurface(shape = RoundedCornerShape(palette.cardRadius), elevation = 1.dp) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                     MiniToggle("Separate archive per file", separatePerFile) { separatePerFile = it }
                     MiniToggle("Test archive after creating", testAfter) { testAfter = it }
                     MiniToggle("Delete source files after", deleteSource) { deleteSource = it }
@@ -166,8 +152,13 @@ fun CreateArchiveSheet(
 
             if (busy) LinearProgressIndicator(color = palette.accent, modifier = Modifier.fillMaxWidth())
 
-            Button(
+            GlassButton(
+                text = "Create Archive",
                 enabled = !busy,
+                tinted = true,
+                intensity = intensity,
+                height = 48.dp,
+                modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     busy = true
                     scope.launch {
@@ -186,11 +177,8 @@ fun CreateArchiveSheet(
                         onResult(res.getOrElse { it.message ?: "Archive creation failed" })
                         onDismiss()
                     }
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) { Text("Create Archive") }
+                }
+            )
         }
     }
 }
@@ -358,10 +346,10 @@ fun ArchiveBrowserSheet(
 private fun MiniToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val palette = LocalSwiftPalette.current
     Row(
-        modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = palette.accent))
+        GlassSwitch(checked = checked, onCheckedChange = onChange)
     }
 }
