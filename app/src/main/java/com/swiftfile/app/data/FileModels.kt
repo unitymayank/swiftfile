@@ -91,3 +91,22 @@ data class TransferProgress(
             else -> 0f
         }
 }
+
+enum class AppTab(val label: String) {
+    RECENTS("Recents"),
+    BROWSE("Browse"),
+    STORAGE("Storage")
+}
+
+data class StorageBreakdown(
+    val snapshot: StorageSnapshot = StorageSnapshot(),
+    val imagesBytes: Long = 0L,
+    val videoBytes: Long = 0L,
+    val audioBytes: Long = 0L,
+    val docsBytes: Long = 0L,
+    val apksBytes: Long = 0L,
+    val otherBytes: Long = 0L,
+    val fileCount: Int = 0,
+    val scanning: Boolean = false
+)
+

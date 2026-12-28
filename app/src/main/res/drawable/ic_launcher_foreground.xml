@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Back folder tab -->
+    <path
+        android:fillColor="#D9EBFF"
+        android:pathData="M28,36c0,-3.31 2.69,-6 6,-6h13.5c1.85,0 3.59,0.85 4.73,2.31l2.84,3.69H74c3.31,0 6,2.69 6,6v30c0,3.31 -2.69,6 -6,6H34c-3.31,0 -6,-2.69 -6,-6V36z" />
+    <!-- Front crisp white folder body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28,44c0,-3.31 2.69,-6 6,-6h40c3.31,0 6,2.69 6,6v28c0,3.31 -2.69,6 -6,6H34c-3.31,0 -6,-2.69 -6,-6V44z" />
+    <!-- Subtle Swift bolt mark -->
+    <path
+        android:fillColor="#007AFF"
+        android:pathData="M56.2,47.5l-9.2,12h6.3l-1.5,9.5l9.2,-12h-6.3z" />
+</vector>

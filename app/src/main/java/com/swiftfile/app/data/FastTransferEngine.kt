@@ -906,6 +906,196 @@ object FastTransferEngine {
         return failures
     }
 
+    /**
+     * Collects up to [limit] most recently modified non-hidden files using iterative BFS
+     * and skipping Android/data/obb restricted directories to stay fast and low-RAM.
+     */
+    suspend fun listRecentFiles(
+        rootPath: String,
+        limit: Int = 80
+    ): List<FileEntry> = withContext(Dispatchers.IO) {
+        val root = try {
+            Paths.get(rootPath)
+        } catch (_: InvalidPathException) {
+            return@withContext emptyList()
+        }
+        val queue = ArrayDeque<Pair<Path, Int>>(64)
+        queue.add(root to 0)
+        // Keep a bounded list sorted by newest first when trimming
+        val collected = ArrayList<FileEntry>(limit * 2)
+        var dirsVisited = 0
+
+        while (queue.isNotEmpty() && dirsVisited < 4000) {
+            currentCoroutineContext().ensureActive()
+            val (dir, depth) = queue.removeFirst()
+            dirsVisited++
+            val dirName = dir.fileName?.toString() ?: ""
+            if (depth > 0 && (dirName.startsWith('.') || dirName == "Android")) continue
+
+            try {
+                Files.newDirectoryStream(dir).use { ds ->
+                    for (path in ds) {
+                        currentCoroutineContext().ensureActive()
+                        val name = path.fileName?.toString() ?: continue
+                        if (name.startsWith('.')) continue
+                        if (Files.isSymbolicLink(path)) continue
+
+                        val attrs = try {
+                            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                        } catch (_: Exception) {
+                            continue
+                        }
+
+                        if (attrs.isDirectory) {
+                            if (depth < 8 && name != "Android") queue.add(path to (depth + 1))
+                        } else if (attrs.isRegularFile) {
+                            val dot = name.lastIndexOf('.')
+                            val ext = if (dot > 0 && dot < name.length - 1) {
+                                name.substring(dot + 1).lowercase(Locale.ROOT)
+                            } else {
+                                ""
+                            }
+                            collected.add(
+                                FileEntry(
+                                    path = path.toString(),
+                                    name = name,
+                                    isDirectory = false,
+                                    sizeBytes = attrs.size(),
+                                    lastModifiedMs = attrs.lastModifiedTime().toMillis(),
+                                    extension = ext
+                                )
+                            )
+                            if (collected.size >= limit * 4) {
+                                collected.sortByDescending { it.lastModifiedMs }
+                                collected.subList(limit, collected.size).clear()
+                            }
+                        }
+                    }
+                }
+            } catch (_: DirectoryIteratorException) {
+                continue
+            } catch (_: SecurityException) {
+                continue
+            } catch (_: IOException) {
+                continue
+            }
+        }
+
+        collected.sortByDescending { it.lastModifiedMs }
+        if (collected.size > limit) collected.subList(0, limit).toList() else collected
+    }
+
+    /**
+     * Streams a real category-by-category storage breakdown using fast iterative BFS.
+     */
+    fun scanStorageBreakdown(rootPath: String): Flow<StorageBreakdown> = flow {
+        val snapshot = readStorageSnapshot(rootPath)
+        emit(StorageBreakdown(snapshot = snapshot, scanning = true))
+
+        val root = try {
+            Paths.get(rootPath)
+        } catch (_: InvalidPathException) {
+            emit(StorageBreakdown(snapshot = snapshot, scanning = false))
+            return@flow
+        }
+
+        var images = 0L
+        var video = 0L
+        var audio = 0L
+        var docs = 0L
+        var apks = 0L
+        var other = 0L
+        var count = 0
+        var dirsVisited = 0
+        var lastEmitMs = System.currentTimeMillis()
+
+        val queue = ArrayDeque<Pair<Path, Int>>(64)
+        queue.add(root to 0)
+
+        while (queue.isNotEmpty() && dirsVisited < 12000) {
+            currentCoroutineContext().ensureActive()
+            val (dir, depth) = queue.removeFirst()
+            dirsVisited++
+
+            try {
+                Files.newDirectoryStream(dir).use { ds ->
+                    for (path in ds) {
+                        currentCoroutineContext().ensureActive()
+                        val name = path.fileName?.toString() ?: continue
+                        if (Files.isSymbolicLink(path)) continue
+
+                        val attrs = try {
+                            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                        } catch (_: Exception) {
+                            continue
+                        }
+
+                        if (attrs.isDirectory) {
+                            if (depth < 12 && name != "Android") {
+                                queue.add(path to (depth + 1))
+                            }
+                        } else if (attrs.isRegularFile) {
+                            val size = attrs.size()
+                            count++
+                            val dot = name.lastIndexOf('.')
+                            val ext = if (dot > 0 && dot < name.length - 1) {
+                                name.substring(dot + 1).lowercase(Locale.ROOT)
+                            } else {
+                                ""
+                            }
+                            when {
+                                ext in FileCategory.IMAGE_EXTS -> images += size
+                                ext in FileCategory.VIDEO_EXTS -> video += size
+                                ext in FileCategory.AUDIO_EXTS -> audio += size
+                                ext in FileCategory.DOC_EXTS -> docs += size
+                                ext == "apk" -> apks += size
+                                else -> other += size
+                            }
+                        }
+                    }
+                }
+            } catch (_: DirectoryIteratorException) {
+                continue
+            } catch (_: SecurityException) {
+                continue
+            } catch (_: IOException) {
+                continue
+            }
+
+            val now = System.currentTimeMillis()
+            if (now - lastEmitMs >= 160L) {
+                lastEmitMs = now
+                emit(
+                    StorageBreakdown(
+                        snapshot = snapshot,
+                        imagesBytes = images,
+                        videoBytes = video,
+                        audioBytes = audio,
+                        docsBytes = docs,
+                        apksBytes = apks,
+                        otherBytes = other,
+                        fileCount = count,
+                        scanning = true
+                    )
+                )
+            }
+        }
+
+        emit(
+            StorageBreakdown(
+                snapshot = snapshot,
+                imagesBytes = images,
+                videoBytes = video,
+                audioBytes = audio,
+                docsBytes = docs,
+                apksBytes = apks,
+                otherBytes = other,
+                fileCount = count,
+                scanning = false
+            )
+        )
+    }.flowOn(Dispatchers.IO)
+
     fun formatBytes(bytes: Long): String {
         if (bytes < 0L) return "Folder"
         if (bytes < 1024L) return "$bytes B"
