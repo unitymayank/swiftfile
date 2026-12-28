@@ -66,6 +66,8 @@ object ThumbnailCache {
         }
     }
 
+    fun cacheSizeBytes(): Int = cache.size()
+
     fun clear() {
         cache.evictAll()
     }

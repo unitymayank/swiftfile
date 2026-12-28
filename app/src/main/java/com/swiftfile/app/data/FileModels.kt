@@ -95,7 +95,24 @@ data class TransferProgress(
 enum class AppTab(val label: String) {
     RECENTS("Recents"),
     BROWSE("Browse"),
-    STORAGE("Storage")
+    STORAGE("Storage"),
+    SETTINGS("Settings")
+}
+
+data class DuplicateGroup(
+    val sizeBytes: Long,
+    val hashPrefix: String,
+    val files: List<FileEntry>
+) {
+    val reclaimableBytes: Long
+        get() = if (files.size > 1) sizeBytes * (files.size - 1) else 0L
+}
+
+enum class BatchRenameMode(val label: String) {
+    PREFIX("Prefix"),
+    SUFFIX("Suffix"),
+    REPLACE("Replace"),
+    NUMBER("Number")
 }
 
 data class StorageBreakdown(

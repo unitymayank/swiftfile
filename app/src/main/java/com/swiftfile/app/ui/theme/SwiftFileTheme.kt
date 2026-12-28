@@ -12,15 +12,20 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.swiftfile.app.data.AccentOption
+import com.swiftfile.app.data.AppSettings
+import com.swiftfile.app.data.CardStyle
+import com.swiftfile.app.data.CornerStyle
+import com.swiftfile.app.data.MotionFeel
+import com.swiftfile.app.data.RowDensity
+import com.swiftfile.app.data.ThemeMode
 
-/**
- * Semantic Apple HIG-inspired tokens from apple-design/references/tokens.md.
- * Keeps contrast >= 4.5:1 for all text while matching iOS Files surfaces.
- */
 @Immutable
 data class SwiftPalette(
     val isDark: Boolean,
+    val isAmoled: Boolean,
     val bgGrouped: Color,
     val bgCard: Color,
     val bgElevated: Color,
@@ -32,7 +37,6 @@ data class SwiftPalette(
     val accent: Color,
     val accentFill: Color,
     val accentText: Color,
-    val folderBlue: Color,
     val green: Color,
     val orange: Color,
     val purple: Color,
@@ -43,92 +47,110 @@ data class SwiftPalette(
     val gray: Color,
     val tabBarSurface: Color,
     val tabBarBorder: Color,
-    val tabActiveBg: Color
-)
+    val tabActiveBg: Color,
+    val cardCornerDp: Int,
+    val iconCornerDp: Int,
+    val rowVerticalPadDp: Int,
+    val rowIconSizeDp: Int,
+    val cardStyle: CardStyle,
+    val motionFeel: MotionFeel
+) {
+    val cardRadius get() = cardCornerDp.dp
+    val iconRadius get() = iconCornerDp.dp
+}
 
-private val LightPalette = SwiftPalette(
-    isDark = false,
-    bgGrouped = Color(0xFFF2F2F7),
-    bgCard = Color(0xFFFFFFFF),
-    bgElevated = Color(0xFFFFFFFF),
-    bgPill = Color(0x1F787880),       // ~12% fill
-    separator = Color(0x283C3C43),    // hairline inset divider
-    label = Color(0xFF000000),
-    labelSecondary = Color(0xBA3C3C43), // 73% >= 4.5:1 on white
-    labelTertiary = Color(0x4D3C3C43),  // chevrons only
-    accent = Color(0xFF007AFF),
-    accentFill = Color(0xFF0071EC),
-    accentText = Color(0xFF0062CE),
-    folderBlue = Color(0xFF34AADC),
-    green = Color(0xFF34C759),
-    orange = Color(0xFFFF9500),
-    purple = Color(0xFFAF52DE),
-    teal = Color(0xFF30B0C7),
-    pink = Color(0xFFFF2D55),
-    red = Color(0xFFFF3B30),
-    redFill = Color(0xFFDE332A),
-    gray = Color(0xFF8E8E93),
-    tabBarSurface = Color(0xEBFFFFFF),
-    tabBarBorder = Color(0x1A000000),
-    tabActiveBg = Color(0x18007AFF)
-)
+private fun buildPalette(settings: AppSettings, systemDark: Boolean): SwiftPalette {
+    val isDark = when (settings.themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK, ThemeMode.AMOLED -> true
+    }
+    val isAmoled = settings.themeMode == ThemeMode.AMOLED
+    val accent = Color(if (isDark) settings.accent.darkHex else settings.accent.lightHex)
+    val accentFill = if (isDark) accent else Color(
+        when (settings.accent) {
+            AccentOption.BLUE -> 0xFF0071EC
+            AccentOption.INDIGO -> 0xFF4F46E5
+            AccentOption.PURPLE -> 0xFF9333EA
+            AccentOption.PINK -> 0xFFE11D48
+            AccentOption.ORANGE -> 0xFFC25900
+            AccentOption.GREEN -> 0xFF15803D
+        }
+    )
+    val accentText = if (isDark) accent else accentFill
 
-private val DarkPalette = SwiftPalette(
-    isDark = true,
-    bgGrouped = Color(0xFF000000),
-    bgCard = Color(0xFF1C1C1E),
-    bgElevated = Color(0xFF2C2C2E),
-    bgPill = Color(0x3D787880),
-    separator = Color(0x66545458),
-    label = Color(0xFFFFFFFF),
-    labelSecondary = Color(0x99EBEBF5), // 60% >= 4.5:1 on dark card
-    labelTertiary = Color(0x4DEBEBF5),
-    accent = Color(0xFF0A84FF),
-    accentFill = Color(0xFF0974DF),
-    accentText = Color(0xFF3F9EFF),
-    folderBlue = Color(0xFF5AC8FA),
-    green = Color(0xFF30D158),
-    orange = Color(0xFFFF9F0A),
-    purple = Color(0xFFBF5AF2),
-    teal = Color(0xFF40C8E0),
-    pink = Color(0xFFFF375F),
-    red = Color(0xFFFF453A),
-    redFill = Color(0xFFD83B31),
-    gray = Color(0xFF8E8E93),
-    tabBarSurface = Color(0xE81C1C1E),
-    tabBarBorder = Color(0x26FFFFFF),
-    tabActiveBg = Color(0x290A84FF)
-)
+    return if (isDark) {
+        SwiftPalette(
+            isDark = true,
+            isAmoled = isAmoled,
+            bgGrouped = if (isAmoled) Color(0xFF000000) else Color(0xFF0B0B0F),
+            bgCard = if (isAmoled) Color(0xFF121214) else Color(0xFF1C1C1E),
+            bgElevated = if (isAmoled) Color(0xFF1C1C1F) else Color(0xFF2C2C2E),
+            bgPill = Color(0x3D787880),
+            separator = Color(0x5E545458),
+            label = Color(0xFFFFFFFF),
+            labelSecondary = Color(0x9EEBEBF5),
+            labelTertiary = Color(0x4DEBEBF5),
+            accent = accent,
+            accentFill = accentFill,
+            accentText = accentText,
+            green = Color(0xFF30D158),
+            orange = Color(0xFFFF9F0A),
+            purple = Color(0xFFBF5AF2),
+            teal = Color(0xFF40C8E0),
+            pink = Color(0xFFFF375F),
+            red = Color(0xFFFF453A),
+            redFill = Color(0xFFD83B31),
+            gray = Color(0xFF8E8E93),
+            tabBarSurface = if (isAmoled) Color(0xEE141416) else Color(0xEB1C1C1E),
+            tabBarBorder = Color(0x28FFFFFF),
+            tabActiveBg = accent.copy(alpha = 0.18f),
+            cardCornerDp = settings.cornerStyle.cardDp,
+            iconCornerDp = settings.cornerStyle.iconDp,
+            rowVerticalPadDp = settings.rowDensity.verticalPadDp,
+            rowIconSizeDp = settings.rowDensity.iconSizeDp,
+            cardStyle = settings.cardStyle,
+            motionFeel = settings.motionFeel
+        )
+    } else {
+        SwiftPalette(
+            isDark = false,
+            isAmoled = false,
+            bgGrouped = Color(0xFFF2F2F7),
+            bgCard = Color(0xFFFFFFFF),
+            bgElevated = Color(0xFFFFFFFF),
+            bgPill = Color(0x1F787880),
+            separator = Color(0x283C3C43),
+            label = Color(0xFF000000),
+            labelSecondary = Color(0xBA3C3C43),
+            labelTertiary = Color(0x4D3C3C43),
+            accent = accent,
+            accentFill = accentFill,
+            accentText = accentText,
+            green = Color(0xFF34C759),
+            orange = Color(0xFFFF9500),
+            purple = Color(0xFFAF52DE),
+            teal = Color(0xFF30B0C7),
+            pink = Color(0xFFFF2D55),
+            red = Color(0xFFFF3B30),
+            redFill = Color(0xFFDE332A),
+            gray = Color(0xFF8E8E93),
+            tabBarSurface = Color(0xF0FFFFFF),
+            tabBarBorder = Color(0x18000000),
+            tabActiveBg = accent.copy(alpha = 0.12f),
+            cardCornerDp = settings.cornerStyle.cardDp,
+            iconCornerDp = settings.cornerStyle.iconDp,
+            rowVerticalPadDp = settings.rowDensity.verticalPadDp,
+            rowIconSizeDp = settings.rowDensity.iconSizeDp,
+            cardStyle = settings.cardStyle,
+            motionFeel = settings.motionFeel
+        )
+    }
+}
 
-val LocalSwiftPalette = staticCompositionLocalOf { LightPalette }
-
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF0071EC),
-    onPrimary = Color.White,
-    background = Color(0xFFF2F2F7),
-    onBackground = Color(0xFF000000),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF000000),
-    surfaceVariant = Color(0xFFE5E5EA),
-    onSurfaceVariant = Color(0xBA3C3C43),
-    outlineVariant = Color(0x283C3C43),
-    error = Color(0xFFDE332A),
-    onError = Color.White
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF0A84FF),
-    onPrimary = Color.White,
-    background = Color(0xFF000000),
-    onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF1C1C1E),
-    onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF2C2C2E),
-    onSurfaceVariant = Color(0x99EBEBF5),
-    outlineVariant = Color(0x66545458),
-    error = Color(0xFFFF453A),
-    onError = Color.White
-)
+val LocalSwiftPalette = staticCompositionLocalOf {
+    buildPalette(AppSettings(), systemDark = false)
+}
 
 private val SwiftTypography = Typography(
     displaySmall = TextStyle(
@@ -179,13 +201,43 @@ private val SwiftTypography = Typography(
 
 @Composable
 fun SwiftFileTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    settings: AppSettings = AppSettings(),
     content: @Composable () -> Unit
 ) {
-    val palette = if (darkTheme) DarkPalette else LightPalette
+    val palette = buildPalette(settings, isSystemInDarkTheme())
+    val colors = if (palette.isDark) {
+        darkColorScheme(
+            primary = palette.accent,
+            onPrimary = Color.White,
+            background = palette.bgGrouped,
+            onBackground = palette.label,
+            surface = palette.bgCard,
+            onSurface = palette.label,
+            surfaceVariant = palette.bgElevated,
+            onSurfaceVariant = palette.labelSecondary,
+            outlineVariant = palette.separator,
+            error = palette.red,
+            onError = Color.White
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.accentFill,
+            onPrimary = Color.White,
+            background = palette.bgGrouped,
+            onBackground = palette.label,
+            surface = palette.bgCard,
+            onSurface = palette.label,
+            surfaceVariant = palette.bgPill,
+            onSurfaceVariant = palette.labelSecondary,
+            outlineVariant = palette.separator,
+            error = palette.redFill,
+            onError = Color.White
+        )
+    }
+
     CompositionLocalProvider(LocalSwiftPalette provides palette) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+            colorScheme = colors,
             typography = SwiftTypography,
             content = content
         )

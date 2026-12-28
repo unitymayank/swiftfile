@@ -33,7 +33,8 @@ import java.util.Locale
  */
 object FastTransferEngine {
 
-    private const val CHUNK_BYTES: Long = 4L * 1024L * 1024L // 4 MB
+    @Volatile
+    var chunkBytes: Long = 4L * 1024L * 1024L // Configurable from Settings (2 / 4 / 8 MB)
     private const val FALLBACK_BUFFER_BYTES: Int = 256 * 1024 // 256 KB direct buffer
     private const val PROGRESS_INTERVAL_NS: Long = 100_000_000L // 100 ms throttle
     private const val MAX_SEARCH_RESULTS = 500
@@ -90,7 +91,8 @@ object FastTransferEngine {
         directoryPath: String,
         sortOrder: SortOrder,
         showHidden: Boolean = false,
-        ascending: Boolean = (sortOrder == SortOrder.NAME)
+        ascending: Boolean = (sortOrder == SortOrder.NAME),
+        foldersFirst: Boolean = true
     ): List<FileEntry> = withContext(Dispatchers.IO) {
         val dirPath = try {
             Paths.get(directoryPath)
@@ -166,19 +168,26 @@ object FastTransferEngine {
             // Return whatever entries were read before I/O failed
         }
 
-        val comparator = when (sortOrder) {
-            SortOrder.NAME -> compareBy<FileEntry> { !it.isDirectory }.thenComparator { a, b ->
-                val cmp = a.name.compareTo(b.name, ignoreCase = true)
-                if (ascending) cmp else -cmp
+        val baseComparator = Comparator<FileEntry> { a, b ->
+            when (sortOrder) {
+                SortOrder.NAME -> {
+                    val cmp = a.name.compareTo(b.name, ignoreCase = true)
+                    if (ascending) cmp else -cmp
+                }
+                SortOrder.SIZE -> {
+                    val cmp = a.sizeBytes.compareTo(b.sizeBytes)
+                    if (cmp != 0) if (ascending) cmp else -cmp else a.name.compareTo(b.name, ignoreCase = true)
+                }
+                SortOrder.DATE -> {
+                    val cmp = a.lastModifiedMs.compareTo(b.lastModifiedMs)
+                    if (cmp != 0) if (ascending) cmp else -cmp else a.name.compareTo(b.name, ignoreCase = true)
+                }
             }
-            SortOrder.SIZE -> compareBy<FileEntry> { !it.isDirectory }.thenComparator { a, b ->
-                val cmp = a.sizeBytes.compareTo(b.sizeBytes)
-                if (cmp != 0) if (ascending) cmp else -cmp else a.name.compareTo(b.name, ignoreCase = true)
-            }
-            SortOrder.DATE -> compareBy<FileEntry> { !it.isDirectory }.thenComparator { a, b ->
-                val cmp = a.lastModifiedMs.compareTo(b.lastModifiedMs)
-                if (cmp != 0) if (ascending) cmp else -cmp else a.name.compareTo(b.name, ignoreCase = true)
-            }
+        }
+        val comparator = if (foldersFirst) {
+            compareBy<FileEntry> { !it.isDirectory }.then(baseComparator)
+        } else {
+            baseComparator
         }
         entries.sortWith(comparator)
         entries
@@ -219,7 +228,7 @@ object FastTransferEngine {
                     while (copied < total) {
                         currentCoroutineContext().ensureActive()
                         val remaining = total - copied
-                        val chunk = minOf(remaining, CHUNK_BYTES)
+                        val chunk = minOf(remaining, chunkBytes)
 
                         val transferred = try {
                             src.transferTo(copied, chunk, dst)
