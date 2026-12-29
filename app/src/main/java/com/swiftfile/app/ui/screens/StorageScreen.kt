@@ -35,6 +35,8 @@ import com.swiftfile.app.data.AppSettings
 import com.swiftfile.app.data.FastTransferEngine
 import com.swiftfile.app.data.FileCategory
 import com.swiftfile.app.data.StorageBreakdown
+import com.swiftfile.app.ui.components.GlassActionButton
+import com.swiftfile.app.ui.components.GlassBadge
 import com.swiftfile.app.ui.components.GlassButtonGroup
 import com.swiftfile.app.ui.components.GlassButtonGroupItem
 import com.swiftfile.app.ui.components.StorageBudgetDonutCard
@@ -42,6 +44,7 @@ import com.swiftfile.app.ui.icons.SwiftIcons
 import com.swiftfile.app.ui.theme.ContentCardSurface
 import com.swiftfile.app.ui.theme.LiquidGlassSurface
 import com.swiftfile.app.ui.theme.LocalSwiftPalette
+import kotlinx.coroutines.delay
 
 @Composable
 fun StorageScreenV3(
@@ -78,18 +81,38 @@ fun StorageScreenV3(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(start = 4.dp, end = 52.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "Storage",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = palette.label,
-                    modifier = Modifier.weight(1f)
-                )
-                GlassButtonGroup(intensity = settings.glassIntensity) {
-                    GlassButtonGroupItem(SwiftIcons.Refresh, "Rescan storage", onRefresh)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Storage",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = palette.label
+                    )
+                    GlassBadge(
+                        text = "Offline",
+                        intensity = settings.glassIntensity,
+                        tint = palette.green
+                    )
                 }
+                GlassActionButton(
+                    label = "Rescan",
+                    pendingLabel = "Scanning",
+                    successLabel = "Updated",
+                    intensity = settings.glassIntensity,
+                    icon = SwiftIcons.Refresh,
+                    height = 38.dp,
+                    onAction = {
+                        onRefresh()
+                        delay(650L)
+                    }
+                )
             }
         }
 
