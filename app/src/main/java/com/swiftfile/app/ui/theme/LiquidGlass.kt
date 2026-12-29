@@ -107,23 +107,27 @@ fun LiquidGlassSurface(
         else -> Color(0xFFF3F5FA).copy(alpha = (baseAlpha * 0.95f).coerceAtLeast(0.58f))
     }
 
-    // Uneven diagonal refraction rim: brightest upper-left, fainter sides, brighter lower-right
+    // Optical uneven diagonal refraction rim with subtle chromatic dispersion shimmer
     val rimBrush = if (palette.isDark) {
         Brush.linearGradient(
             colorStops = arrayOf(
-                0.0f to Color.White.copy(alpha = 0.42f),
-                0.35f to Color.White.copy(alpha = 0.09f),
-                0.68f to Color.White.copy(alpha = 0.06f),
-                1.0f to Color.White.copy(alpha = 0.24f)
+                0.0f to Color.White.copy(alpha = 0.62f),
+                0.18f to Color(0xFFB8ECFF).copy(alpha = 0.24f),
+                0.42f to Color.White.copy(alpha = 0.08f),
+                0.72f to Color.White.copy(alpha = 0.06f),
+                0.88f to Color(0xFFFFD8F0).copy(alpha = 0.18f),
+                1.0f to Color.White.copy(alpha = 0.36f)
             )
         )
     } else {
         Brush.linearGradient(
             colorStops = arrayOf(
-                0.0f to Color.White.copy(alpha = 0.98f),
-                0.38f to Color(0xFF1C1C1E).copy(alpha = 0.06f),
-                0.70f to Color(0xFF1C1C1E).copy(alpha = 0.05f),
-                1.0f to Color.White.copy(alpha = 0.72f)
+                0.0f to Color.White.copy(alpha = 1.0f),
+                0.20f to Color(0xFFD6F2FF).copy(alpha = 0.68f),
+                0.44f to Color(0xFF1C1C1E).copy(alpha = 0.07f),
+                0.72f to Color(0xFF1C1C1E).copy(alpha = 0.05f),
+                0.88f to Color(0xFFFFE6F4).copy(alpha = 0.60f),
+                1.0f to Color.White.copy(alpha = 0.88f)
             )
         )
     }
@@ -135,24 +139,27 @@ fun LiquidGlassSurface(
                     Modifier.shadow(
                         elevation = elevation,
                         shape = shape,
-                        ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.50f else 0.10f),
-                        spotColor = (accentTint ?: Color.Black).copy(alpha = if (palette.isDark) 0.52f else 0.14f)
+                        ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.52f else 0.11f),
+                        spotColor = (accentTint ?: Color.Black).copy(alpha = if (palette.isDark) 0.55f else 0.15f)
                     )
                 } else Modifier
             )
             .clip(shape)
+            // Primary frosted translucent body
             .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
+            // Convex water-droplet meniscus: bright upper-left crescent + lower-right caustic bounce
             .background(
                 Brush.linearGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.White.copy(alpha = if (palette.isDark) 0.12f else 0.42f),
-                        0.28f to Color.White.copy(alpha = 0.0f),
-                        0.82f to Color.Transparent,
-                        1.0f to Color.White.copy(alpha = if (palette.isDark) 0.06f else 0.22f)
+                        0.0f to Color.White.copy(alpha = if (palette.isDark) 0.22f else 0.62f),
+                        0.20f to Color.White.copy(alpha = if (palette.isDark) 0.07f else 0.20f),
+                        0.46f to Color.Transparent,
+                        0.78f to Color.Transparent,
+                        1.0f to (accentTint ?: Color.White).copy(alpha = if (palette.isDark) 0.14f else 0.34f)
                     )
                 )
             )
-            .border(width = 1.dp, brush = rimBrush, shape = shape),
+            .border(width = 1.15.dp, brush = rimBrush, shape = shape),
         content = content
     )
 }

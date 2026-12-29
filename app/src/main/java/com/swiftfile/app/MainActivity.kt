@@ -78,7 +78,9 @@ import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -473,6 +475,7 @@ fun SwiftFileApp(
     var searchResults by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var categoryResults by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var isCategoryLoading by remember { mutableStateOf(false) }
+    var showBottomSearch by remember { mutableStateOf(false) }
     var recentFiles by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var trashItems by remember { mutableStateOf<List<TrashItem>>(emptyList()) }
     var storageBreakdown by remember { mutableStateOf(StorageBreakdown(scanning = true)) }
@@ -749,8 +752,7 @@ fun SwiftFileApp(
             DockItem(AppTab.RECENTS, "Recents", SwiftIcons.Clock),
             DockItem(AppTab.BROWSE, "Browse", SwiftIcons.FolderOutline, SwiftIcons.FolderFilled),
             DockItem(AppTab.TRASH, "Trash", SwiftIcons.Trash),
-            DockItem(AppTab.STORAGE, "Storage", SwiftIcons.Storage),
-            DockItem(AppTab.SETTINGS, "Settings", SwiftIcons.Settings)
+            DockItem(AppTab.STORAGE, "Storage", SwiftIcons.Storage)
         )
     }
 
@@ -1087,15 +1089,99 @@ fun SwiftFileApp(
                     }
                 }
 
-                // Apple-style Sliding Liquid Glass Dock
-                LiquidGlassSlidingDock(
-                    items = dockItems,
-                    selectedValue = activeTab,
-                    intensity = settings.glassIntensity,
-                    onSelect = { tab -> activeTab = tab; selectedPaths = ArrayList() },
-                    onTick = hapticTick,
-                    modifier = Modifier.widthIn(max = 520.dp)
-                )
+                // Expandable bottom-right Seek search pill
+                AnimatedVisibility(
+                    visible = showBottomSearch || searchQuery.isNotEmpty(),
+                    enter = slideInVertically(offsetSpring) { it / 2 } + fadeIn(tween(180)),
+                    exit = slideOutVertically(offsetSpring) { it / 2 } + fadeOut(tween(130))
+                ) {
+                    SeekSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { q ->
+                            searchQuery = q
+                            if (activeTab != AppTab.BROWSE && q.isNotEmpty()) activeTab = AppTab.BROWSE
+                        },
+                        placeholder = if (settings.globalSearch) "Search all (* wildcard supported)" else "Search $folderTitle (*.pdf, *)",
+                        intensity = settings.glassIntensity,
+                        isSearching = isSearchLoading,
+                        modifier = Modifier.widthIn(max = 520.dp)
+                    )
+                }
+
+                // Apple iOS 26 bottom row: 4-tab Sliding Liquid Glass Dock + circular Search droplet on bottom right
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 560.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassSlidingDock(
+                        items = dockItems,
+                        selectedValue = if (activeTab == AppTab.SETTINGS) AppTab.BROWSE else activeTab,
+                        intensity = settings.glassIntensity,
+                        onSelect = { tab ->
+                            activeTab = tab
+                            selectedPaths = ArrayList()
+                            showBottomSearch = false
+                        },
+                        onTick = hapticTick,
+                        modifier = Modifier.weight(1f)
+                    )
+                    LiquidGlassSurface(
+                        shape = CircleShape,
+                        intensity = settings.glassIntensity,
+                        elevation = 16.dp,
+                        accentTint = if (showBottomSearch || searchQuery.isNotEmpty()) palette.accent else null,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clickable(role = Role.Button) {
+                                hapticTick()
+                                if (activeTab != AppTab.BROWSE) activeTab = AppTab.BROWSE
+                                if (showBottomSearch && searchQuery.isEmpty()) {
+                                    showBottomSearch = false
+                                } else {
+                                    showBottomSearch = true
+                                }
+                            }
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (showBottomSearch && searchQuery.isEmpty()) SwiftIcons.Close else SwiftIcons.Search,
+                                contentDescription = "Search",
+                                tint = if (showBottomSearch || searchQuery.isNotEmpty()) palette.accent else palette.label,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Floating Top-Right Liquid Glass Settings Droplet
+            LiquidGlassSurface(
+                shape = CircleShape,
+                intensity = settings.glassIntensity,
+                elevation = 12.dp,
+                accentTint = if (activeTab == AppTab.SETTINGS) palette.accent else null,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp, end = 14.dp)
+                    .size(44.dp)
+                    .clickable(role = Role.Button) {
+                        hapticTick()
+                        activeTab = if (activeTab == AppTab.SETTINGS) AppTab.BROWSE else AppTab.SETTINGS
+                        selectedPaths = ArrayList()
+                    }
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (activeTab == AppTab.SETTINGS) SwiftIcons.Close else SwiftIcons.Settings,
+                        contentDescription = if (activeTab == AppTab.SETTINGS) "Close settings" else "Settings",
+                        tint = if (activeTab == AppTab.SETTINGS) palette.accent else palette.label,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
     }
@@ -1458,7 +1544,7 @@ private fun BrowseScreenV4(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 64.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (!isAtRoot && selectedSet.isEmpty()) {
@@ -1508,15 +1594,6 @@ private fun BrowseScreenV4(
                 }
             }
         }
-
-        SeekSearchBar(
-            query = searchQuery,
-            onQueryChange = onSearchChange,
-            placeholder = if (settings.globalSearch) "Search all (* wildcard supported)" else "Search $folderTitle (*.pdf, *)",
-            intensity = settings.glassIntensity,
-            isSearching = isLoading,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-        )
 
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FileCategory.entries.forEach { cat ->
